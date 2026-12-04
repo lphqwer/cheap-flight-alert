@@ -3,23 +3,21 @@
 輸入
 - ``trips``：``compose_round_trips`` 的輸出。
 - ``typical``：``typical_prices`` 的輸出。
-- ``subscriptions``、``destinations``、``today``（台灣時間的今天）。
+- ``subscriptions``、``destinations``。
 
 輸出
 - ``select_candidates`` → ``Candidate`` 列表，依便宜 % 由高到低（同 % 時價格低者在前），最多 100 個。
-  入選條件：該行程有一般價格，且便宜 % ≥「關注此行程的 active 訂閱者」中最低的門檻。
-  「關注」＝出發地／回程地／城市／轉機類別／天數／日期區間都符合（``subscription_matcher.wants_trip``），
-  不含門檻與價格上限。
+  入選條件：該行程有一般價格，且便宜 % ≥「關注此行程類型的 active 訂閱者」中最低的門檻（Spec 查價第 5 步）。
+  「關注此行程類型」＝出發地／回程地／城市／轉機類別／天數符合（``itinerary_composer.watches_trip_type``），
+  不看日期區間、門檻與價格上限；日期區間留到第 7 步 ``subscription_matcher`` 比對。
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date
 from fractions import Fraction
 
-from execution.price_check.services.itinerary_composer import RoundTrip, date_windows
+from execution.price_check.services.itinerary_composer import RoundTrip, watches_trip_type
 from execution.price_check.services.route_planner import Destination, Subscription, expand_cities
-from execution.price_check.services.subscription_matcher import wants_trip
 from execution.price_check.services.typical_price_calculator import TypicalKey, discount_pct, typical_key
 
 MAX_CANDIDATES = 100
@@ -40,16 +38,15 @@ def select_candidates(
     typical: Mapping[TypicalKey, float],
     subscriptions: Iterable[Subscription],
     destinations: Iterable[Destination],
-    today: date,
 ) -> list[Candidate]:
     destinations = list(destinations)
-    watchers = [(s, expand_cities(s, destinations), date_windows(s, today)) for s in subscriptions if s.status == "active"]
+    watchers = [(s, expand_cities(s, destinations)) for s in subscriptions if s.status == "active"]
     picked = []
     for trip in trips:
         typ = typical.get(typical_key(trip))
         if typ is None:
             continue
-        thresholds = [s.threshold_pct for s, cities, windows in watchers if wants_trip(s, cities, windows, trip)]
+        thresholds = [s.threshold_pct for s, cities in watchers if watches_trip_type(s, cities, trip)]
         if thresholds and discount_pct(trip.price, typ) >= min(thresholds):
             picked.append(Candidate(trip, typ))
     picked.sort(key=lambda c: (-c.discount_pct, c.trip.price, c.trip.key))

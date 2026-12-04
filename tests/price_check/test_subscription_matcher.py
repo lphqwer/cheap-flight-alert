@@ -79,3 +79,8 @@ def test_one_stop_subscriber_accepts_at_most_one_actual_stop_A6(sub, destination
 def test_threshold_exact_and_unrounded_median_A5_B1_B2(sub, destinations):
     assert len(match_offers(replace(sub, threshold_pct=29), [offer(price=7100, typical=10000)], destinations, [], NOW)) == 1
     assert match_offers(sub, [offer(price=8000, typical=9999.5)], destinations, [], NOW) == []
+
+
+def test_trip_spanning_two_windows_is_excluded_A1(sub, destinations):
+    two = replace(sub, date_ranges=((date(2027, 1, 1), date(2027, 1, 2)), (date(2027, 1, 3), date(2027, 1, 4))))
+    assert match_offers(two, [offer(depart=date(2027, 1, 1))], destinations, [], NOW) == []

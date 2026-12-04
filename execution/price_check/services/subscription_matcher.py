@@ -13,16 +13,15 @@
   全部條件成立才列入：active；便宜 % ≥ 門檻；有上限時價格 ≤ 上限；去回日期在同一日期區間內；
   天數、轉機類別（含即時確認的實際轉機次數：直飛 0 次、最多 1 次轉機 ≤ 1 次）、目的地城市、出發地與回程地符合；同一行程鍵已寄過時，新價格須 ≤ 上次寄出價格 × 95%。
   當天（台灣時間）已寄 2 封彙整信時回傳空列表。
-- ``wants_trip`` → 不看門檻與上限的「關注」判斷，``candidate_selector`` 共用。
 """
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from typing import Literal
 
-from execution.price_check.services.itinerary_composer import RoundTrip, date_windows, fits_dates
+from execution.price_check.services.itinerary_composer import RoundTrip, date_windows, wants_trip
 from execution.price_check.services.route_planner import Destination, Subscription, expand_cities
 from execution.price_check.services.typical_price_calculator import discount_pct
 
@@ -57,13 +56,6 @@ class Notification:
     itinerary_key: str
     price: int  # 寄出時的價格
     sent_at: datetime  # 含時區；同一封信共用同一值
-
-
-def wants_trip(sub: Subscription, cities: set[str], windows: list[tuple[date, date]], trip: RoundTrip) -> bool:
-    t = trip.trip_type
-    return (sub.status == "active" and t.stops == sub.stops and t.city in cities
-            and t.origin in sub.origins and t.return_origin in sub.origins
-            and sub.min_days <= trip.days <= sub.max_days and fits_dates(windows, trip.depart, trip.return_date))
 
 
 def match_offers(

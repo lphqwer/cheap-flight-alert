@@ -11,12 +11,16 @@
   多個出發地時自然包含 A 出 B 回。價格＝去程價＋回程價。
 - ``date_windows`` → 訂閱者的日期區間；隨時都行＝[今天, 12 個月後的同一天]。
 - ``fits_dates`` → 去程與回程是否落在「同一個」區間內（含頭尾）。
+- ``trips_for_subscription`` → 組合結果中屬於某位訂閱者的來回行程：行程類型、天數相符，
+  且去回落在其同一個日期區間內（不看門檻與上限）。
+- ``watches_trip_type`` → 訂閱者是否關注此行程類型（出發地、目的地、回程地、轉機類別、天數；不看日期）；
+  ``wants_trip`` → 再加上 ``fits_dates``。
 
 天數定義：含去回當天，``days = (回程日 - 去程日) + 1``，例如 1/10 去 1/14 回＝5 天。
 
 組合範圍刻意用「未來 12 個月」而非訂閱者的日期區間：一般價格要用整個出發月份的組合價格計算，
-只組訂閱者區間內的日期會讓月份不足 7 個日期而無法判斷。訂閱者的區間在
-``candidate_selector`` 與 ``subscription_matcher`` 以 ``fits_dates`` 篩選。
+只組訂閱者區間內的日期會讓月份不足 7 個日期而無法判斷。每位訂閱者適用的子集以
+``trips_for_subscription`` 取得；``subscription_matcher`` 以同一個 ``wants_trip`` 篩選。
 """
 
 import calendar
@@ -67,6 +71,23 @@ def date_windows(sub: Subscription, today: date) -> list[tuple[date, date]]:
 
 def fits_dates(windows: Iterable[tuple[date, date]], depart: date, return_date: date) -> bool:
     return any(start <= depart and return_date <= end for start, end in windows)
+
+
+def watches_trip_type(sub: Subscription, cities: set[str], trip: RoundTrip) -> bool:
+    t = trip.trip_type
+    return (sub.status == "active" and t.stops == sub.stops and t.city in cities
+            and t.origin in sub.origins and t.return_origin in sub.origins and sub.min_days <= trip.days <= sub.max_days)
+
+
+def wants_trip(sub: Subscription, cities: set[str], windows: list[tuple[date, date]], trip: RoundTrip) -> bool:
+    return watches_trip_type(sub, cities, trip) and fits_dates(windows, trip.depart, trip.return_date)
+
+
+def trips_for_subscription(
+    sub: Subscription, trips: Iterable[RoundTrip], destinations: Iterable[Destination], today: date,
+) -> list[RoundTrip]:
+    cities, windows = expand_cities(sub, destinations), date_windows(sub, today)
+    return [t for t in trips if wants_trip(sub, cities, windows, t)]
 
 
 def compose_round_trips(

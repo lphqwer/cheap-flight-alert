@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from execution.price_check.services.itinerary_composer import (
-    RoundTrip, TripType, add_months, compose_round_trips, date_windows, fits_dates,
+    RoundTrip, TripType, add_months, compose_round_trips, date_windows, fits_dates, trips_for_subscription,
 )
 from execution.price_check.services.route_planner import Leg
 
@@ -51,3 +51,23 @@ def test_depart_and_return_must_fall_in_the_same_window(make_sub):
     assert fits_dates(windows, date(2027, 2, 1), date(2027, 2, 3))
     assert not fits_dates(windows, date(2027, 1, 9), date(2027, 2, 2))  # 跨兩段
     assert not fits_dates(windows, date(2027, 1, 9), date(2027, 1, 11))  # 回程超出
+
+
+def test_trips_for_subscription_keeps_only_same_window_trips_A1(make_sub, destinations):
+    sub = make_sub(anytime=False, date_ranges=((date(2027, 1, 1), date(2027, 1, 2)), (date(2027, 1, 3), date(2027, 1, 4))))
+    cals = {Leg("TPE,TSA", "東京", "nonstop"): {date(2027, 1, 1): 3000}, Leg("東京", "TPE,TSA", "nonstop"): {date(2027, 1, 3): 2000}}
+    trips = compose_round_trips([sub], destinations, cals, TODAY)
+    assert len(trips) == 1  # 一般價格樣本仍含跨區間組合
+    assert trips_for_subscription(sub, trips, destinations, TODAY) == []
+
+
+def test_trips_for_subscription_filters_by_subscriber_conditions(make_sub, destinations):
+    sub = make_sub(anytime=False, date_ranges=((date(2027, 1, 1), date(2027, 1, 31)),), min_days=3, max_days=4)
+    other = make_sub(id=2, cities=("大阪",), min_days=3, max_days=5)
+    d = date(2027, 1, 10)
+    cals = {Leg(a, b, "nonstop"): {d + timedelta(days=i): 1000 for i in range(30)}
+            for c in ("東京", "大阪") for a, b in (("TPE,TSA", c), (c, "TPE,TSA"))}
+    trips = compose_round_trips([sub, other], destinations, cals, TODAY)
+    mine = trips_for_subscription(sub, trips, destinations, TODAY)
+    assert mine and all(t.trip_type.city == "東京" and 3 <= t.days <= 4 and t.return_date <= date(2027, 1, 31) for t in mine)
+    assert len(mine) < len(trips)
