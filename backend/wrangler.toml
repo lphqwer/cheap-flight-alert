@@ -1,0 +1,20 @@
+name = "cheap-flight-alert"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# 前端 build（cd ../frontend && npm run build）的輸出；只有 /api/* 會進 Worker，其餘直接由靜態資源回應
+[assets]
+directory = "../frontend/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cheap-flight-alert"
+# 正式 D1（2026-12-04 由 Coordinator 建立）
+database_id = "146e13d7-9cea-413a-b0d5-79968372244d"
+migrations_dir = "../migrations"
+
+# Worker Secrets（以 `npx wrangler secret put <名稱>` 設定，不寫在這裡）：
+# GMAIL_USER、GMAIL_APP_PASSWORD、ADMIN_EMAIL、TOKEN_PEPPER

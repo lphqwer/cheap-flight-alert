@@ -1,0 +1,15 @@
+# 機密與本機設定
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# 可重建的套件與建置輸出
+.venv/
+node_modules/
+dist/
+.wrangler/
+__pycache__/
+*.pyc
+.pytest_cache/
