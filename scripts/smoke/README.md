@@ -16,7 +16,7 @@
 | GitHub Actions 用量 | `uv run python -m scripts.smoke.actions_usage --legs 40` | 無 |
 
 - `google_fli`、`kiwi_mcp` 加 `--save-fixtures tests/price_check/fixtures` 可更新錄好的回應。
-- D1 冒煙只建立並刪除專用表 `smoke_checks`，不碰正式資料表。
+- D1 冒煙每次建立並只刪除自己的專用表 `smoke_checks_<隨機值>`，不碰正式資料表，並行執行也不互刪。
 - 本機結果只代表本機網路；Google 是否封鎖 GitHub Actions 必須看 `smoke` workflow 的結果。
 
 ## Coordinator／管理者要執行的步驟

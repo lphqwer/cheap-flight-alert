@@ -6,6 +6,7 @@
 
 import os
 import smtplib
+import ssl
 import sys
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -22,7 +23,7 @@ def main() -> int:
     msg["Subject"] = "[cheap-flight-alert] 冒煙測試（Python smtplib）"
     msg.set_content(f"這是 Python smtplib 寄出的測試信。\n時間（UTC）：{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}")
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30, context=ssl.create_default_context()) as smtp:
             smtp.login(os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"])
             smtp.send_message(msg)
     except Exception as e:  # noqa: BLE001
