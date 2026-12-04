@@ -8,6 +8,8 @@
 - `backend/`：Cloudflare Worker（`wrangler.toml`：D1 binding `DB`、靜態資源 binding `ASSETS`；只有 `/api/*` 進 Worker）。
 - `migrations/`：Wrangler D1 migrations（`backend/wrangler.toml` 的 `migrations_dir`）。已套用的檔案不得修改，變更一律新增下一號檔案。
 - `execution/price_check/`：查價程式（Python 3.12，GitHub Actions 執行），入口 `uv run python -m execution.price_check.run_price_check --slot morning|evening [--dry-run]`。
+- `shared/`：前端與 Worker 共用的純 TypeScript（`subscription_validation.ts`：訂閱條件驗證，前端提示與 Worker 判定用同一份）。不得 import 執行環境專屬模組。
+- `tests/backend/`：Worker 的 vitest（`@cloudflare/vitest-plugin`，即改名後的 vitest-pool-workers；本機模擬 D1，寄信與時鐘由測試注入）；共用驗證函式的測試也在這裡。
 - `tests/price_check/`：pytest；`fixtures/` 放錄好的 fli、Kiwi 回應（fli 為 `model_dump(mode="json")`，可用 `FlightResult.model_validate` 還原）。
 - `scripts/smoke/`：真實連線冒煙測試與上線步驟（見 `scripts/smoke/README.md`）。
 - `config/.env.example`：所有環境變數與機密名稱；複製成 Code Root 的 `.env`（不進 Git）。
@@ -16,7 +18,8 @@
 
 - Python：`uv sync`、`uv run pytest`（`requires-python >=3.12,<3.13`，fli 套件 `flights` 固定版本）。
 - 前端：`cd frontend && npm ci && npm run build`。
-- Worker：`cd backend && npm ci && npx tsc --noEmit && npx wrangler dev --persist-to "$PROJECT_DATA_ROOT/databases"`。
+- Worker：`cd backend && npm ci && npx tsc --noEmit && npm test && npx wrangler dev --persist-to "$PROJECT_DATA_ROOT/databases"`。
+- 本機不寄信：`wrangler dev` 加 `--var MAIL_LOG_ONLY:1`，信件（含連結）只印到 console；`TOKEN_PEPPER` 可用 `--var TOKEN_PEPPER:<本機值>` 或 `.dev.vars`。正式環境不得設 `MAIL_LOG_ONLY`。
 - 本機 D1：`cd backend && npx wrangler d1 migrations apply cheap-flight-alert --local --persist-to "$PROJECT_DATA_ROOT/databases"`。
 
 ## 規則
@@ -33,3 +36,24 @@
 - 寫入：`scripts/set_invite_code.py`（Python `hmac`）；Worker 驗證／後台換碼以 WebCrypto `crypto.subtle` 的 `HMAC` + `SHA-256` 算出同一值後比對。
 - 測試向量：pepper `test-pepper`、邀請碼 `"  test-invite "` → `43d67068c5aa8b56712b9e4d4044cf79d3cb668ce7c858b0db179cb157527562`（`tests/scripts/test_set_invite_code.py`）。
 - `invite_code_hash` 為 NULL 表示尚未設定邀請碼，訂閱應一律拒絕。
+
+## Token 雜湊（Ticket 03 決定，04、06、08 沿用）
+
+所有連結 token＝32 bytes 隨機值的 base64url（無 `=`，43 字元）；資料庫只存 `token_hash` ＝ 小寫 hex( SHA-256( token 的 UTF-8 ) )，**不使用 `TOKEN_PEPPER`**（256 bit 隨機值無法暴力反推，pepper 只用於低熵的邀請碼）。Worker 實作：`backend/src/services/token_crypto.ts`。Python 等價：`secrets.token_urlsafe(32)`、`hashlib.sha256(token.encode()).hexdigest()`。
+
+- **管理連結**（長期有效）：表 `manage_tokens(token_hash, subscriber_id, created_at)`（`migrations/0003`）。一位訂閱者可有多個，永不過期，舊信連結持續有效；`subscribers.manage_token_hash`（0001）不使用、保持 NULL。
+  - 網址：`<SITE_BASE_URL>/manage?token=<token>`；取消訂閱：同網址加 `&action=unsubscribe`。
+  - Worker 寄管理連結信時產生新 token 並插入一列；**查價程式（06）每封彙整信也自行產生新 token，以 D1 HTTP API `INSERT INTO manage_tokens (token_hash, subscriber_id, created_at) VALUES (?, ?, ?)` 後放進信中**，不需 `TOKEN_PEPPER`、不存明文。
+  - 驗證（04）：`SELECT subscriber_id FROM manage_tokens WHERE token_hash = ?`，找不到即無效。
+- **一次性連結**：表 `one_time_tokens`，`purpose` 為 `confirm_subscription`（24 小時）或 `admin_login`（15 分鐘）；有效＝`used_at IS NULL AND expires_at > 現在`，使用後寫 `used_at`。確認連結網址：`<站台>/confirm?token=<token>`。
+
+## 寄信頻率限制（Ticket 03 決定，08 沿用）
+
+同一 email 的確認信、管理連結信、後台登入信合計 5 分鐘內最多 1 封：一律經 `backend/src/services/mail_rate_limit_service.ts` 的 `sendRateLimitedMail(db, sender, now, email, kind, prepare)` 寄出（`kind`：`confirm_subscription`／`manage_link`／`admin_login`）。它先在 `mail_send_log` 以單一陳述式佔位（5 分鐘內已有紀錄就回傳 false、不呼叫 `prepare`），寄信失敗時刪除佔位並拋 `MailSendError`。彙整信、失敗通知信不受此限制。
+
+## 訂閱行為補充（Ticket 03）
+
+- `POST /api/subscriptions`：驗證失敗 400、邀請碼錯誤 403、額滿 409（不分 email，避免洩漏是否已訂閱）、寄信失敗 502；其餘（新訂閱、已 active、5 分鐘內重送、被停用）一律 202 同一訊息。
+- 已 active：只寄管理連結信。pending／unsubscribed：條件以最新送出覆蓋、回到 pending 並寄確認信。disabled（管理者停用）：不寄信、不改狀態。
+- 確認時名額已滿：回應 409「名額已滿」且不消耗連結，24 小時內空出名額可再用。確認成功後該訂閱者所有確認連結失效。
+- 站台網址取自請求的 origin（不另設 Secret 或 vars）。
