@@ -30,3 +30,12 @@ def test_month_with_fewer_than_7_priced_dates_has_no_typical_price():
 def test_discount_pct():
     assert discount_pct(8000, 10000) == 20
     assert discount_pct(12000, 10000) == -20
+
+
+def test_median_keeps_precision_A4():
+    jan = trips_in(1, [800, 999, 1000, 1001, 1002, 1003, 1004, 1005])
+    assert typical_prices(jan)[typical_key(jan[0])] == 1001.5
+
+
+def test_discount_is_exact_at_threshold_A5_B1():
+    assert discount_pct(710, 1000) == 29

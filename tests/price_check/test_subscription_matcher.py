@@ -11,9 +11,9 @@ NOW = datetime(2026, 12, 4, 1, 30, tzinfo=UTC)  # 台灣 12/4 09:30
 TT = TripType("TPE,TSA", "東京", "KHH", "nonstop")
 
 
-def offer(price=7000, typical=10000, tt=TT, depart=date(2027, 1, 10), days=3):
+def offer(price=7000, typical=10000, tt=TT, depart=date(2027, 1, 10), days=3, stops=0):
     trip = RoundTrip(tt, depart, depart + timedelta(days=days - 1), price)
-    return ConfirmedOffer(trip=trip, price=price, typical_price=typical, airlines=("CI",), stops=0, ticket_type="round_trip",
+    return ConfirmedOffer(trip=trip, price=price, typical_price=typical, airlines=("CI",), stops=stops, ticket_type="round_trip",
                           google_url="https://g/1", confirmed_at=NOW)
 
 
@@ -34,10 +34,11 @@ def test_offer_matching_everything_is_included(sub, destinations):
     offer(depart=date(2027, 1, 30)),  # 回程 2/1 超出日期區間
     offer(days=6),  # 天數不符
     offer(tt=TripType("TPE,TSA", "東京", "KHH", "one_stop")),  # 轉機類別不符
+    offer(stops=1),  # 直飛訂閱者，但確認到的行程實際轉機 1 次（A-6）
     offer(tt=TripType("TPE,TSA", "首爾", "KHH", "nonstop")),  # 目的地不符
     offer(tt=TripType("TPE,TSA", "東京", "RMQ", "nonstop")),  # 回程地不在出發地內
     offer(tt=TripType("RMQ", "東京", "KHH", "nonstop")),  # 出發地不符
-], ids=["threshold", "cap", "dates", "days", "stops", "destination", "return-origin", "origin"])
+], ids=["threshold", "cap", "dates", "days", "stops", "actual-stops", "destination", "return-origin", "origin"])
 def test_any_failed_condition_excludes(sub, destinations, bad):
     assert match_offers(sub, [bad], destinations, [], NOW) == []
 
@@ -66,3 +67,15 @@ def test_two_digests_today_stops_further_digests(sub, destinations):
     assert len(match_offers(sub, [offer()], destinations, one_digest_two_rows, NOW)) == 1
     two_digests = one_digest_two_rows + [Notification(1, other + "z", 1, NOW - timedelta(minutes=5))]
     assert match_offers(sub, [offer()], destinations, two_digests, NOW) == []
+
+
+def test_one_stop_subscriber_accepts_at_most_one_actual_stop_A6(sub, destinations):
+    one = replace(sub, stops="one_stop")
+    tt = TripType("TPE,TSA", "東京", "KHH", "one_stop")
+    assert len(match_offers(one, [offer(tt=tt, stops=0), offer(tt=tt, stops=1)], destinations, [], NOW)) == 2
+    assert match_offers(one, [offer(tt=tt, stops=2)], destinations, [], NOW) == []
+
+
+def test_threshold_exact_and_unrounded_median_A5_B1_B2(sub, destinations):
+    assert len(match_offers(replace(sub, threshold_pct=29), [offer(price=7100, typical=10000)], destinations, [], NOW)) == 1
+    assert match_offers(sub, [offer(price=8000, typical=9999.5)], destinations, [], NOW) == []

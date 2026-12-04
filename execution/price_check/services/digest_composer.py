@@ -67,7 +67,7 @@ def _offer_lines(i: int, o: ConfirmedOffer) -> list[str]:
         f"{i}. {_place(t.origin)} → {t.city} → {_place(t.return_origin)}",
         f"   去程：{_day(o.trip.depart)}　回程：{_day(o.trip.return_date)}，共 {o.trip.days} 天",
         f"   航空公司：{'、'.join(o.airlines)}｜{'直飛' if o.stops == 0 else f'轉機 {o.stops} 次'}",
-        f"   價格：NT${o.price:,}（一般價格 NT${o.typical_price:,}，便宜 {int(o.discount_pct)}%）",
+        f"   價格：NT${o.price:,}（一般價格 NT${o.typical_price:,.0f}，便宜 {int(o.discount_pct)}%）",
         f"   票種：{'兩張單程（需分別訂購）' if o.ticket_type == 'two_one_way' else '來回票'}",
         f"   Google Flights：{o.google_url}",
     ]
