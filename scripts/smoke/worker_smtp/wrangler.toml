@@ -1,0 +1,5 @@
+# 冒煙測試專用 Worker：以 cloudflare:sockets 連 Gmail SMTP（465，TLS）寄一封測試信給 ADMIN_EMAIL。
+# 與正式 Worker 分開，不綁 D1。執行方式見 scripts/smoke/README.md。
+name = "cheap-flight-alert-smtp-smoke"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"

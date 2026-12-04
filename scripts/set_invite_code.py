@@ -1,0 +1,64 @@
+"""管理者設定邀請碼：明文只在記憶體中，D1 settings 只寫入雜湊。
+
+雜湊（Worker 驗證時必須相同，見 AGENTS.md「邀請碼雜湊」）：
+  hex( HMAC-SHA256( key = TOKEN_PEPPER 的 UTF-8, message = 去除前後空白後的邀請碼 UTF-8 ) )，小寫 64 字元
+
+執行（在 Code Root）：
+  uv run python scripts/set_invite_code.py --local    # 本機模擬 D1（PROJECT_DATA_ROOT/databases）
+  uv run python scripts/set_invite_code.py --remote   # 正式 D1（需已 wrangler login）
+邀請碼以不回顯方式輸入；TOKEN_PEPPER 取自環境變數，未設定時同樣以不回顯方式輸入。
+"""
+
+import argparse
+import getpass
+import hashlib
+import hmac
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+DB_NAME = "cheap-flight-alert"
+BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
+
+
+def invite_code_hash(code: str, pepper: str) -> str:
+    return hmac.new(pepper.encode(), code.strip().encode(), hashlib.sha256).hexdigest()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="設定邀請碼（D1 只存雜湊）")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--local", action="store_true", help="寫入本機模擬 D1")
+    target.add_argument("--remote", action="store_true", help="寫入正式 D1")
+    args = parser.parse_args()
+
+    pepper = os.environ.get("TOKEN_PEPPER") or getpass.getpass("TOKEN_PEPPER（不回顯）：")
+    code = getpass.getpass("新邀請碼（不回顯）：")
+    if not pepper or not code.strip():
+        print("TOKEN_PEPPER 與邀請碼都不可空白", file=sys.stderr)
+        return 1
+    if getpass.getpass("再輸入一次邀請碼：").strip() != code.strip():
+        print("兩次輸入的邀請碼不同", file=sys.stderr)
+        return 1
+
+    digest = invite_code_hash(code, pepper)  # 只含 0-9a-f，可安全放進 SQL 字面值
+    sql = (f"UPDATE settings SET invite_code_hash = '{digest}', "
+           "updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 1")
+    cmd = ["npx", "wrangler", "d1", "execute", DB_NAME, "--command", sql]
+    if args.local:
+        data_root = os.environ.get("PROJECT_DATA_ROOT")
+        if not data_root:
+            print("--local 需要環境變數 PROJECT_DATA_ROOT", file=sys.stderr)
+            return 1
+        cmd += ["--local", "--persist-to", str(Path(data_root) / "databases")]
+    else:
+        cmd += ["--remote"]
+    result = subprocess.run(cmd, cwd=BACKEND_DIR)
+    if result.returncode == 0:
+        print("邀請碼雜湊已寫入 settings.invite_code_hash")
+    return result.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,262 @@
+{
+ "arguments": {
+  "flyFrom": "TPE",
+  "flyTo": "NRT",
+  "departureDate": "25/12/2026",
+  "returnDate": "30/12/2026",
+  "currency": "TWD",
+  "locale": "en",
+  "adults": 1,
+  "cabinClass": "M"
+ },
+ "is_error": false,
+ "content_text": [],
+ "structured_content": {
+  "query": "TPE → NRT on 25/12/2026, returning 30/12/2026, 1 adult, economy",
+  "currency": "TWD",
+  "passengers": {
+   "adults": 1,
+   "children": 0,
+   "infants": 0
+  },
+  "resultsCount": 15,
+  "itineraries": [
+   {
+    "id": "1712209f514c00004c61959a_0|209f1712515100005731ab41_0",
+    "tripType": "return",
+    "price": 8292.0,
+    "priceFormatted": "8292 TWD",
+    "totalDurationSeconds": 25800,
+    "bookingUrl": "https://kiwi.com/u/vdcktntg4g",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2026-12-25T14:25:00",
+     "arrivalTime": "2026-12-25T18:30:00",
+     "durationSeconds": 11100,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2026-12-25T14:25:00",
+       "arrivalTime": "2026-12-25T18:30:00",
+       "durationSeconds": 11100,
+       "carrier": "TR",
+       "carrierName": "Scoot",
+       "flightNumber": "TR874",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": {
+     "from": "NRT",
+     "to": "TPE",
+     "departureTime": "2026-12-30T12:10:00",
+     "arrivalTime": "2026-12-30T15:15:00",
+     "durationSeconds": 14700,
+     "stops": 0,
+     "route": [
+      "NRT",
+      "TPE"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "NRT",
+       "to": "TPE",
+       "fromCity": "Tokyo",
+       "toCity": "Taipei",
+       "fromName": "Narita International",
+       "toName": "Taiwan Taoyuan International",
+       "fromCountry": "Japan",
+       "toCountry": "Taiwan",
+       "departureTime": "2026-12-30T12:10:00",
+       "arrivalTime": "2026-12-30T15:15:00",
+       "durationSeconds": 14700,
+       "carrier": "TR",
+       "carrierName": "Scoot",
+       "flightNumber": "TR867",
+       "cabinClass": "Economy"
+      }
+     ]
+    }
+   },
+   {
+    "id": "1712209f514c000092097ab1_0|209f1712515100005731ab41_0",
+    "tripType": "return",
+    "price": 8594.0,
+    "priceFormatted": "8594 TWD",
+    "totalDurationSeconds": 26400,
+    "bookingUrl": "https://kiwi.com/u/7bpc72m2zc",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2026-12-25T17:15:00",
+     "arrivalTime": "2026-12-25T21:30:00",
+     "durationSeconds": 11700,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2026-12-25T17:15:00",
+       "arrivalTime": "2026-12-25T21:30:00",
+       "durationSeconds": 11700,
+       "carrier": "MM",
+       "carrierName": "Peach Aviation",
+       "flightNumber": "MM628",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": {
+     "from": "NRT",
+     "to": "TPE",
+     "departureTime": "2026-12-30T12:10:00",
+     "arrivalTime": "2026-12-30T15:15:00",
+     "durationSeconds": 14700,
+     "stops": 0,
+     "route": [
+      "NRT",
+      "TPE"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "NRT",
+       "to": "TPE",
+       "fromCity": "Tokyo",
+       "toCity": "Taipei",
+       "fromName": "Narita International",
+       "toName": "Taiwan Taoyuan International",
+       "fromCountry": "Japan",
+       "toCountry": "Taiwan",
+       "departureTime": "2026-12-30T12:10:00",
+       "arrivalTime": "2026-12-30T15:15:00",
+       "durationSeconds": 14700,
+       "carrier": "TR",
+       "carrierName": "Scoot",
+       "flightNumber": "TR867",
+       "cabinClass": "Economy"
+      }
+     ]
+    }
+   },
+   {
+    "id": "1712209f514c00007e95c03c_0|209f1712515100005731ab41_0",
+    "tripType": "return",
+    "price": 9540.0,
+    "priceFormatted": "9540 TWD",
+    "totalDurationSeconds": 26400,
+    "bookingUrl": "https://kiwi.com/u/muwwtnd95h",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 0,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2026-12-25T12:10:00",
+     "arrivalTime": "2026-12-25T16:25:00",
+     "durationSeconds": 11700,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2026-12-25T12:10:00",
+       "arrivalTime": "2026-12-25T16:25:00",
+       "durationSeconds": 11700,
+       "carrier": "SL",
+       "carrierName": "Thai Lion Air",
+       "flightNumber": "SL394",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": {
+     "from": "NRT",
+     "to": "TPE",
+     "departureTime": "2026-12-30T12:10:00",
+     "arrivalTime": "2026-12-30T15:15:00",
+     "durationSeconds": 14700,
+     "stops": 0,
+     "route": [
+      "NRT",
+      "TPE"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "NRT",
+       "to": "TPE",
+       "fromCity": "Tokyo",
+       "toCity": "Taipei",
+       "fromName": "Narita International",
+       "toName": "Taiwan Taoyuan International",
+       "fromCountry": "Japan",
+       "toCountry": "Taiwan",
+       "departureTime": "2026-12-30T12:10:00",
+       "arrivalTime": "2026-12-30T15:15:00",
+       "durationSeconds": 14700,
+       "carrier": "TR",
+       "carrierName": "Scoot",
+       "flightNumber": "TR867",
+       "cabinClass": "Economy"
+      }
+     ]
+    }
+   }
+  ],
+  "searchTimeMs": 1126,
+  "error": null
+ }
+}

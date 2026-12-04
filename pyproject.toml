@@ -1,11 +1,18 @@
 [project]
 name = "cheap-flight-alert"
 version = "0.1.0"
+description = "Cheap flight alert: price check job (GitHub Actions)"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "flights==0.11.1", # fli (Google Flights); pinned because it is an unofficial interface
+    "mcp==2.3.0",      # MCP client for https://mcp.kiwi.com
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
