@@ -1,0 +1,7 @@
+[
+  {"country": "日本", "city": "東京", "airports": "NRT,HND", "enabled": true},
+  {"country": "日本", "city": "大阪", "airports": "KIX", "enabled": true},
+  {"country": "日本", "city": "札幌", "airports": "CTS", "enabled": false},
+  {"country": "韓國", "city": "首爾", "airports": "ICN,GMP", "enabled": true},
+  {"country": "韓國", "city": "釜山", "airports": "PUS", "enabled": true}
+]
