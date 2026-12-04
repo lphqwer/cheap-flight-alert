@@ -243,10 +243,11 @@ cheap-flight-alert_code/
 
 ## 未決事項（實測後定案，備援已核准）
 
-| 實測項目 | 不成立時的備援 |
-|---|---|
-| GitHub Actions 能用 fli 查 Google Flights，不被擋 | 該輪掃描改由 Kiwi 執行 |
-| fli 能產生可直接開啟的 Google Flights 連結 | 改用 Kiwi 訂票連結，或以航線與日期組出 Google Flights 搜尋網址 |
-| Worker 能以 TCP 連 Gmail SMTP 寄信 | Worker 寫入待寄清單並觸發 GitHub Actions 代寄（約延遲 1 分鐘） |
-| 每月 GitHub Actions 用量 ≤ 2,000 分鐘 | 晚上時段只掃未來 3 個月 |
-| Gmail 小號可產生應用程式密碼 | 退回架構階段重新決定寄信方式 |
+| 實測項目 | 不成立時的備援 | 實測結果（Ticket 01） |
+|---|---|---|
+| GitHub Actions 能用 fli 查 Google Flights，不被擋 | 該輪掃描改由 Kiwi 執行 | **不成立**，採備援「該輪掃描改由 Kiwi 執行」。smoke workflow（run 47306036832，跑兩次結果相同）每個日期都回 `ErrorResponse`（IP 被限流），`SearchParseError: Priced 0 of 14 dates`。本機網路可查，但不代表雲端。 |
+| fli 能產生可直接開啟的 Google Flights 連結 | 改用 Kiwi 訂票連結，或以航線與日期組出 Google Flights 搜尋網址 | **不成立**（GitHub Actions 上 `search_flights` 被擋，無法產生 fli 行程連結），採備援「以航線與日期組出 Google Flights 搜尋網址」（Actions 上 HTTP 200），必要時附 Kiwi 訂票連結。 |
+| Worker 能以 TCP 連 Gmail SMTP 寄信 | Worker 寫入待寄清單並觸發 GitHub Actions 代寄（約延遲 1 分鐘） | **待實測**：`GMAIL_APP_PASSWORD` 尚未設定（管理者處理中）。本機 workerd 已能以 TLS 連上 `smtp.gmail.com:465` 並完成 EHLO。 |
+| 每月 GitHub Actions 用量 ≤ 2,000 分鐘 | 晚上時段只掃未來 3 個月 | **待實測**：fli 在 GitHub Actions 被擋，量測無效；需在掃描來源定案（Kiwi）後重新量測。 |
+| Gmail 小號可產生應用程式密碼 | 退回架構階段重新決定寄信方式 | **待實測**：管理者設定 `GMAIL_APP_PASSWORD` 中；設定後由 smoke workflow 的 Gmail（Python）步驟驗證。 |
+| GitHub Actions 能透過 D1 HTTP API 讀寫 D1 | 未預先核准備援；不成立時回報 Coordinator | **待實測**：`CF_API_TOKEN` 尚未設定（管理者處理中）。 |
