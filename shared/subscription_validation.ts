@@ -122,6 +122,17 @@ export function validateConditions(input: unknown, ctx: ValidationContext): Vali
   };
 }
 
+/** 管理頁載入已存條件時，移除已下架的城市與已無啟用城市的國家（否則表單無法移除也無法通過驗證） */
+export function withoutUnavailableDestinations(
+  c: Pick<SubscriptionConditions, "countries" | "cityIds">,
+  destinations: ValidationContext["destinations"],
+): Pick<SubscriptionConditions, "countries" | "cityIds"> {
+  return {
+    countries: c.countries.filter((cc) => destinations.some((d) => d.countryCode === cc)),
+    cityIds: c.cityIds.filter((id) => destinations.some((d) => d.id === id)),
+  };
+}
+
 /** 驗證訂閱表單：邀請碼（只檢查非空白，正確與否由 Worker 判定）、email、訂閱條件。 */
 export function validateSubscription(input: unknown, ctx: ValidationContext): ValidationResult<SubscriptionInput> {
   const o = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
