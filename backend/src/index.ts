@@ -1,3 +1,4 @@
+import * as admin from "./api/admin_api";
 import { deleteManage, getManage, putManage } from "./api/manage_api";
 import { getConfirm, getOptions, postSubscription } from "./api/public_api";
 import { consoleMailSender, gmailSmtpSender, type MailSender } from "./integrations/gmail_smtp_sender";
@@ -20,7 +21,7 @@ export interface Deps {
 
 type Handler = (request: Request, env: Env, deps: Deps) => Promise<Response>;
 
-// API 路由表：key 為「方法 路徑」；04、08、09 在此加入各自的路由
+// API 路由表：key 為「方法 路徑」，路徑中的數字段以 {id} 比對；04、08、09 在此加入各自的路由
 const routes: Record<string, Handler> = {
   "GET /api/public/options": getOptions,
   "POST /api/subscriptions": postSubscription,
@@ -28,12 +29,22 @@ const routes: Record<string, Handler> = {
   "GET /api/manage": getManage,
   "PUT /api/manage": putManage,
   "DELETE /api/manage": deleteManage,
+  "POST /api/admin/login-link": admin.postLoginLink,
+  "GET /api/admin/session": admin.getSession,
+  "GET /api/admin/settings": admin.getSettings,
+  "PUT /api/admin/settings": admin.putSettings,
+  "GET /api/admin/invite-code": admin.getInviteCodeHandler,
+  "PUT /api/admin/invite-code": admin.putInviteCode,
+  "GET /api/admin/subscribers": admin.getSubscribers,
+  "POST /api/admin/subscribers/{id}/disable": admin.postDisableSubscriber,
+  "GET /api/admin/destinations": admin.getDestinations,
+  "PUT /api/admin/destinations": admin.putDestinations,
 };
 
 export async function handleRequest(request: Request, env: Env, deps: Deps): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api" || pathname.startsWith("/api/")) {
-    const handler = routes[`${request.method} ${pathname}`];
+    const handler = routes[`${request.method} ${pathname.replace(/\/\d+(?=\/|$)/g, "/{id}")}`];
     return handler ? handler(request, env, deps) : Response.json({ error: "not_found" }, { status: 404 });
   }
   return env.ASSETS.fetch(request);

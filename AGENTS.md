@@ -8,7 +8,7 @@
 - `backend/`：Cloudflare Worker（`wrangler.toml`：D1 binding `DB`、靜態資源 binding `ASSETS`；只有 `/api/*` 進 Worker）。
 - `migrations/`：Wrangler D1 migrations（`backend/wrangler.toml` 的 `migrations_dir`）。已套用的檔案不得修改，變更一律新增下一號檔案。
 - `execution/price_check/`：查價程式（Python 3.12，GitHub Actions 執行），入口 `uv run python -m execution.price_check.run_price_check --slot morning|evening [--dry-run]`。
-- `shared/`：前端與 Worker 共用的純 TypeScript（`subscription_validation.ts`：訂閱條件驗證，前端提示與 Worker 判定用同一份）。不得 import 執行環境專屬模組。
+- `shared/`：前端與 Worker 共用的純 TypeScript（`subscription_validation.ts`：訂閱條件驗證，前端提示與 Worker 判定用同一份；`destination_validation.ts`：後台目的地單列驗證，Worker 儲存與前端「加入清單」共用）。不得 import 執行環境專屬模組。
 - `tests/backend/`：Worker 的 vitest（`@cloudflare/vitest-plugin`，即改名後的 vitest-pool-workers；本機模擬 D1，寄信與時鐘由測試注入）；共用驗證函式的測試也在這裡。
 - `tests/price_check/`：pytest；`fixtures/` 放錄好的 fli、Kiwi 回應（fli 為 `model_dump(mode="json")`，可用 `FlightResult.model_validate` 還原）。
 - `scripts/smoke/`：真實連線冒煙測試與上線步驟（見 `scripts/smoke/README.md`）。
@@ -36,6 +36,7 @@
 - 寫入：`scripts/set_invite_code.py`（Python `hmac`）；Worker 驗證／後台換碼以 WebCrypto `crypto.subtle` 的 `HMAC` + `SHA-256` 算出同一值後比對。
 - 測試向量：pepper `test-pepper`、邀請碼 `"  test-invite "` → `43d67068c5aa8b56712b9e4d4044cf79d3cb668ce7c858b0db179cb157527562`（`tests/scripts/test_set_invite_code.py`）。
 - `invite_code_hash` 為 NULL 表示尚未設定邀請碼，訂閱應一律拒絕。
+- `settings.invite_code`（`migrations/0005`，Ticket 08 核准後變更）：去除前後空白後的明文，只供後台 `GET /api/admin/invite-code` 顯示與複製；與雜湊由後台換碼或 `scripts/set_invite_code.py` 以同一陳述式寫入。訂閱驗證只用雜湊。
 
 ## Token 雜湊（Ticket 03 決定，04、06、08 沿用）
 
