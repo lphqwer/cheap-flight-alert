@@ -6,7 +6,8 @@
   需要環境變數 ``REAL_RUN_ENV``。
 - ``--dry-run``：以本機 D1（``$PROJECT_DATA_ROOT/databases``）跑完整一輪，彙整信寫成檔案到
   ``$PROJECT_DATA_ROOT/temporary/outbox/``，不寄信、不連正式 D1、不寫 manage_tokens／runs。
-- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）；
+- 掃描排程（Ticket 10）：近期每輪掃、遠期每航段每週只在 morning 掃一次、無航班航段 7 天內不掃、新航段掃整年，
+  價格表合併而非覆寫（``services/scan_planner.py``）。組合範圍：morning 12 個月、evening 近期 3 個月；
   Kiwi 備援掃描不分時段只掃 ``KIWI_SCAN_MONTHS`` 個月。
 - 即時確認時 Google 報價拋錯的候選由 Kiwi 接手確認；有候選但全部都因錯誤確認不到時本輪失敗（2026-12-07 核准）。
 - Kiwi（Ticket 07）：每個確認保留的行程附 Kiwi 第二意見；Google 掃描失敗時整輪改由 Kiwi 掃描，
@@ -32,12 +33,12 @@ from execution.price_check.services.digest_composer import compose_digest
 from execution.price_check.services.itinerary_composer import HORIZON_MONTHS, RoundTrip, add_months, compose_round_trips
 from execution.price_check.services.live_price_confirmer import confirm_candidates
 from execution.price_check.services.route_planner import Destination, Leg, Subscription, plan_legs
+from execution.price_check.services.scan_planner import NEAR_SCAN_MONTHS, StoredCalendar, apply_scan, scan_end
 from execution.price_check.services.subscription_matcher import TAIPEI, ConfirmedOffer, Notification, match_offers
 from execution.price_check.services.typical_price_calculator import typical_prices
 
 LOCAL_SITE = "http://localhost:8787"  # wrangler dev 預設網址；未設 SITE_BASE_URL 時信中連結指向本機
 DRY_RUN_TOKEN = "dry-run-preview"  # 不是 43 字元 token、manage_tokens 也沒有它的雜湊，連結必定無效
-EVENING_SCAN_MONTHS = 3  # 每月 Actions 用量估算超過 2,000 分鐘，套用已核准備援（architecture.md「每月 GitHub Actions 用量估算」）
 KIWI_SCAN_MONTHS = 3  # 2026-12-07 核准：Kiwi 備援掃描不分時段只掃 3 個月（整年每航段約 140 秒）
 REAL_RUN_ENV = ("CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_API_TOKEN", "GMAIL_USER", "GMAIL_APP_PASSWORD", "ADMIN_EMAIL",
                 "SITE_BASE_URL")
@@ -95,15 +96,36 @@ def load_notifications(db) -> list[Notification]:
             for r in db.query("SELECT subscriber_id, itinerary_key, price_twd, sent_at FROM notifications")]
 
 
+def load_calendars(db, origin_ids: dict[str, str], cities: dict[str, dict]) -> dict[Leg, StoredCalendar]:
+    """``leg_calendars_latest`` 全部航段（每航段一列，量小）。"""
+    origins = {v: k for k, v in origin_ids.items()}
+    city_codes = {row["id"]: code for code, row in cities.items()}
+    stored = {}
+    for r in db.query("SELECT direction, origin_id, destination_id, stops, source, prices_json, scanned_at, airports,"
+                      " far_scanned_at FROM leg_calendars_latest"):
+        ends = (origins[r["origin_id"]], city_codes[r["destination_id"]])
+        leg = Leg(*(ends if r["direction"] == "outbound" else ends[::-1]), r["stops"], r["direction"])
+        stored[leg] = StoredCalendar({date.fromisoformat(d): p for d, p in json.loads(r["prices_json"]).items()},
+                                     r["source"], datetime.fromisoformat(r["scanned_at"]), r["airports"],
+                                     r["far_scanned_at"] and datetime.fromisoformat(r["far_scanned_at"]))
+    return stored
+
+
 def save_calendar(db, leg: Leg, prices: dict[date, int], origin_ids: dict[str, str],
-                  cities: dict[str, dict], scan_date: date, scanned_at: str, source: str = "google") -> None:
-    """寫入最新價格表；同一台灣日期的第一輪另存每日歷史（之後同日的輪次不覆蓋）。"""
+                  cities: dict[str, dict], scan_date: date, scanned_at: str, source: str = "google",
+                  airports: str | None = None, far_scanned_at: str | None = None) -> None:
+    """寫入最新價格表（合併後的整張表）；同一台灣日期的第一輪另存每日歷史（之後同日的輪次不覆蓋）。
+
+    ``source``＝本次掃描的來源：掃描範圍內的日期來自它；範圍外保留的日期可能來自較早的 Google 掃描。
+    ``airports``、``far_scanned_at`` 見 migrations/0007（只存在 latest）。
+    """
     key = [leg.direction, origin_ids[leg.origin], cities[leg.city]["id"], leg.stops]
     prices_json = json.dumps({d.isoformat(): p for d, p in sorted(prices.items())}, separators=(",", ":"))
-    db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at)"
-             " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
-             " DO UPDATE SET source = excluded.source, prices_json = excluded.prices_json, scanned_at = excluded.scanned_at",
-             [*key, source, prices_json, scanned_at])
+    db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at,"
+             " airports, far_scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
+             " DO UPDATE SET source = excluded.source, prices_json = excluded.prices_json, scanned_at = excluded.scanned_at,"
+             " airports = excluded.airports, far_scanned_at = excluded.far_scanned_at",
+             [*key, source, prices_json, scanned_at, airports, far_scanned_at])
     db.query("INSERT OR IGNORE INTO leg_calendars_daily (scan_date, direction, origin_id, destination_id, stops, source,"
              " prices_json, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
              [scan_date.isoformat(), *key, source, prices_json, scanned_at])
@@ -138,27 +160,49 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     def airports(city: str) -> str:
         return cities[city]["airport_codes"]
 
-    # 1–2. 整理航段、掃描並儲存價格表
+    # 1–2. 整理航段、掃描並合併價格表（Ticket 10：近期每輪、遠期每週一次、無航班跳過、新航段整年）
     legs = plan_legs(subs, destinations)
-    months = HORIZON_MONTHS if slot == "morning" else EVENING_SCAN_MONTHS
-    log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需掃描航段 {len(legs)} 個（未來 {months} 個月）：")
-    for leg in legs:
-        log(f"  {leg.departure}→{leg.arrival} {leg.stops}")
+    months = HORIZON_MONTHS if slot == "morning" else NEAR_SCAN_MONTHS  # 組合範圍；evening 維持只用近期
+    def endpoints(leg: Leg) -> tuple[str, str]:  # 本輪要掃的 (出發機場群, 抵達機場群)
+        ep = (leg.origin, airports(leg.city))
+        return ep if leg.direction == "outbound" else ep[::-1]
 
-    def scan_all(scanner, source: str) -> dict:
-        calendars, end = {}, add_months(today, months)
-        for leg in legs:
-            ends = (leg.origin, airports(leg.city))
+    def airports_key(leg: Leg) -> str:
+        return ">".join(endpoints(leg))
+
+    stored = load_calendars(db, origin_ids, cities)
+    plan = {leg: scan_end(leg, stored.get(leg), airports_key(leg), slot, today) for leg in legs}
+    # 機場清單一致的舊表才沿用（不一致＝Ticket 10 之前寫入或後台改了機場，舊價格不屬於本輪的航段）
+    stored = {leg: s for leg, s in stored.items() if s.airports == airports_key(leg)}
+    log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需要的航段 {len(legs)} 個（組合範圍未來 {months} 個月）：")
+    for leg, (end, reason) in plan.items():
+        log(f"  {leg.departure}→{leg.arrival} {leg.stops}：{reason}")
+    google_ends = {leg: end for leg, (end, _) in plan.items() if end}
+    full_end = add_months(today, HORIZON_MONTHS)
+    scan_counts = {"legs_near": len(google_ends), "legs_far": sum(e == full_end for e in google_ends.values()),
+                   "legs_skipped_no_flight": len(legs) - len(google_ends), "google_scan_calls": 0, "google_scan_dates": 0}
+    log(f"本輪 Google 掃描：近期 {scan_counts['legs_near']} 個航段（其中含遠期 {scan_counts['legs_far']} 個），"
+        f"跳過無航班 {scan_counts['legs_skipped_no_flight']} 個")
+
+    def scan_all(scanner, source: str, ends: dict[Leg, date]) -> dict[Leg, tuple[dict[date, int], date, int]]:
+        """回傳 {航段: (價格, 掃描最後一天, 沒載入的日期數)}。"""
+        results = {}
+        for leg, end in ends.items():
+            if source == "google":
+                scan_counts["google_scan_calls"] += 1
+                scan_counts["google_scan_dates"] += (end - today).days + 1  # fli 每個日期一次頁面請求
             try:
-                calendars[leg] = scanner.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+                prices = scanner.scan(*endpoints(leg), leg.stops, today, end)
             except Exception as e:
                 e.source = source  # run_event_logger.error_source 讀取
+                e.scan_stats = scan_counts  # 失敗收尾時 run_real 仍記下已發出的請求量
                 raise
-        return calendars
+            results[leg] = (prices, end, getattr(scanner, "last_scan_failed_dates", 0))
+        return results
 
     source = "google"
     try:
-        calendars = scan_all(client, "google")
+        scanned = scan_all(client, "google", google_ends)
     except Exception as e:
         if kiwi is None:
             raise
@@ -169,15 +213,27 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
             log(redact(message))
         source, months = "kiwi", KIWI_SCAN_MONTHS  # 一般價格與候選只落在這 3 個月內（已接受的降級）
     try:
-        if source == "kiwi":
-            calendars = scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
-        for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
-            save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
+        if source == "kiwi":  # Kiwi 也失敗時整輪失敗；Kiwi 不打 Google，所有航段都掃（同 Ticket 07）
+            scanned = scan_all(kiwi, "kiwi", dict.fromkeys(legs, add_months(today, KIWI_SCAN_MONTHS)))
+        calendars = {}
+        for leg in legs:  # 掃描全部完成才寫入，同一輪寫入的範圍只有一個來源
+            old = stored.get(leg)
+            old_prices = old.prices if old else {}
+            if leg not in scanned:  # 本輪跳過（無航班）
+                calendars[leg] = {d: p for d, p in old_prices.items() if d >= today}
+                continue
+            new = apply_scan(old, *scanned[leg], source, airports_key(leg), now, today)
+            calendars[leg] = new.prices
+            save_calendar(db, leg, new.prices, origin_ids, cities, today, _iso(now), source, new.airports,
+                          new.far_scanned_at and _iso(new.far_scanned_at))
     except Exception as e:
         e.round_source = source  # 已切換來源後失敗（Kiwi 掃描或寫價格表）：runs.source 仍記實際來源；e.source 保留錯誤來源
+        e.scan_stats = scan_counts
         raise
 
-    # 3–5. 組合、一般價格、候選
+    # 3–5. 組合、一般價格、候選（evening 與 Kiwi 備援輪只用近期，與 Ticket 10 之前相同）
+    horizon = add_months(today, months)
+    calendars = {leg: {d: p for d, p in cal.items() if d <= horizon} for leg, cal in calendars.items()}
     trips = compose_round_trips(subs, destinations, calendars, today)
     typical = typical_prices(trips)
     candidates = select_candidates(trips, typical, subs, destinations)
@@ -235,7 +291,7 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     stats = {"subscribers": len(subs), "legs": len(legs), "scan_months": months, "trips": len(trips),
              "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors),
              "source": source, "kiwi_failed": len(kiwi_errors), "kiwi_confirmed": kiwi_confirmed,
-             "kiwi_confirm_failed": unconfirmable,
+             "kiwi_confirm_failed": unconfirmable, **scan_counts,
              # 有候選、但每個候選都因錯誤確認不到（沒有任何一筆正常查完）：不可靜默判成功（2026-12-07 核准）
              "confirm_unavailable": bool(candidates) and unconfirmable == len(candidates)}
     return RoundResult(subs, destinations, cities, origin_ids, offers, stats, source)
@@ -336,6 +392,7 @@ def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, adm
     except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗、D1 失敗等整輪失敗
         error = (type(e).__name__, error_source(e), f"{type(e).__name__}: {e}")
         source = source or getattr(e, "round_source", None)  # find_offers 切換來源後才失敗時標在例外上
+        stats |= getattr(e, "scan_stats", {})  # 掃描失敗的輪次也記下 Google 請求量（分析限流用）
     stats["duration_s"] = round(monotonic() - started, 1)
     run_records.finish_run(db, run_id, "failed" if error else "success", stats, _iso(clock()), source)
 
