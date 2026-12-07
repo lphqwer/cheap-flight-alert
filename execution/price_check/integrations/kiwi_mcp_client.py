@@ -9,7 +9,8 @@
   每次查 7 天（ADR 0002：Kiwi 每次只能查 ±3 天）；Kiwi 每次最多回 15 筆、依價格排序，
   某天只要有一筆進前 15 名，該天的最低價必定也在其中，所以有出現的日期價格正確，只是較貴的日期會缺。
 - 機場群為逗號分隔的 IATA 代碼字串（``"TPE,TSA"``，Kiwi 直接接受），轉機類別為 ``"nonstop"``／``"one_stop"``。
-- 每次呼叫之間間隔 ``pause_s`` 秒；回應 ``is_error`` 或帶 ``error`` 時拋 ``KiwiError``，連線失敗的例外原樣拋出。
+- 每次呼叫之間間隔 ``pause_s`` 秒；回應 ``is_error`` 或帶 ``error`` 時拋 ``KiwiError``；呼叫拋例外（連線中斷、逾時）時
+  依 ``CALL_RETRY_WAITS_S`` 重試，用完仍失敗才原樣拋出。
 """
 
 import asyncio
@@ -23,6 +24,7 @@ KIWI_MCP_URL = "https://mcp.kiwi.com"
 BASE_ARGS = {"currency": "TWD", "locale": "en", "adults": 1, "cabinClass": "M"}
 MAX_STOPOVERS = {"nonstop": 0, "one_stop": 1}
 SCAN_WINDOW_DAYS = 7
+CALL_RETRY_WAITS_S = (5, 20)  # 呼叫拋例外時重試前的等待秒數；用完仍失敗才往外拋
 
 
 class KiwiError(RuntimeError):
@@ -71,7 +73,15 @@ class KiwiMcpClient:
             self._sleep(self._pause_s)
         self._called = True
         t0 = time.monotonic()
-        body = self._call_fn({**args, **BASE_ARGS})
+        for wait in (*CALL_RETRY_WAITS_S, None):
+            try:
+                body = self._call_fn({**args, **BASE_ARGS})
+                break
+            except Exception as e:  # 連線中斷、逾時：備援掃描上千次呼叫，一次暫時失敗不該讓整輪失敗
+                if wait is None:
+                    raise
+                self._log(f"Kiwi search-flight {describe} 失敗（{type(e).__name__}），{wait} 秒後重試")
+                self._sleep(wait)
         if not isinstance(body, dict) or body.get("error"):
             raise KiwiError(f"search-flight 錯誤：{body.get('error') if isinstance(body, dict) else '回應格式不明'}")
         items = [i for i in body.get("itineraries") or [] if i.get("price") is not None and i.get("outbound")]

@@ -74,6 +74,22 @@ def test_quote_ignores_itineraries_on_other_dates():
         assert _client(FakeCall(ROUND)).quote("TPE", "NRT", "TPE", depart, back, "nonstop") is None
 
 
+def test_call_exception_is_retried_then_raised():
+    # 2026-12-07 正式輪：備援掃描第 1000 多次呼叫連線中斷，整輪失敗
+    class Flaky(FakeCall):
+        def __call__(self, args):
+            body = super().__call__(args)
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    sleeps = []
+    q = _client(Flaky(OSError("reset"), ROUND), sleeps).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")
+    assert q.price == 8292 and sleeps == [5]
+    with pytest.raises(OSError):
+        _client(Flaky(*[OSError("down")] * 3)).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")
+
+
 def test_error_response_raises():
     with pytest.raises(KiwiError):
         _client(FakeCall({**ROUND, "error": "rate limited"})).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")
