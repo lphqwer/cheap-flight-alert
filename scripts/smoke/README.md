@@ -37,6 +37,7 @@
 12. 手動觸發 smoke workflow 並看結果：`gh workflow run smoke.yml -f legs=40 && sleep 5 && gh run watch $(gh run list --workflow smoke.yml --limit 1 --json databaseId -q '.[0].databaseId') && gh run view --log $(gh run list --workflow smoke.yml --limit 1 --json databaseId -q '.[0].databaseId') | grep 結論`
 13. Worker SMTP 冒煙（在 Cloudflare 邊緣執行，不部署）：先以不回顯方式輸入機密 `read -rp "GMAIL_USER: " GMAIL_USER; read -rsp "GMAIL_APP_PASSWORD: " GMAIL_APP_PASSWORD; echo; read -rp "ADMIN_EMAIL: " ADMIN_EMAIL`，再執行 `cd backend && env -i PATH="$PATH" HOME="$HOME" CLOUDFLARE_INCLUDE_PROCESS_ENV=true GMAIL_USER="$GMAIL_USER" GMAIL_APP_PASSWORD="$GMAIL_APP_PASSWORD" ADMIN_EMAIL="$ADMIN_EMAIL" npx wrangler dev -c ../scripts/smoke/worker_smtp/wrangler.toml --remote --port 8788`，另開終端機 `curl -X POST http://127.0.0.1:8788`。
 14. 把每項結論寫回 `docs/planning/architecture.md`「未決事項」表（成立，或不成立時採用的已核准備援）。
+15. 正式查價（Ticket 06）上線確認：推送後 `price-check` workflow 會依排程自動執行。先手動跑一次並看結果：`gh workflow run price-check.yml -f slot=morning`，再查 `cd backend && npx wrangler d1 execute cheap-flight-alert --remote --command "SELECT id, slot, slot_date, attempt, status, stats_json FROM runs ORDER BY id DESC LIMIT 5"`。同一時段再觸發一次應寫入 `skipped`。注意：手動執行會寄真實彙整信給符合條件的 active 訂閱者，也算當天該時段的一次嘗試（成功後，當天該時段的排程會直接結束）。
 
 ## 本機開發（不需帳號）
 

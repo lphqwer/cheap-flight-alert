@@ -251,3 +251,37 @@ cheap-flight-alert_code/
 | 每月 GitHub Actions 用量 ≤ 2,000 分鐘 | 晚上時段只掃未來 3 個月 | **不成立**，採備援「evening 只掃未來 3 個月」後**成立**。run 47730384289 以 fli 量測：每輪 40 個航段、全年掃描約 2,698 分鐘／月；套用備援後約 1,985 分鐘。每輪航段數超過約 40 時仍會超額；Kiwi 掃描的用量與實際航段數待 Ticket 06／07 實測。 |
 | Gmail 小號可產生應用程式密碼 | 退回架構階段重新決定寄信方式 | **成立**。管理者在手機開啟兩步驟驗證後成功產生，已設為 GitHub Secret 與 Worker Secret。Python smtplib 在 GitHub Actions（run 47729495923、47730384289）成功寄出，ADMIN_EMAIL 2026-12-07 09:31 收到「冒煙測試（Python smtplib）」。 |
 | GitHub Actions 能透過 D1 HTTP API 讀寫 D1 | 未預先核准備援；不成立時回報 Coordinator | **成立**。run 47730384289 寫入後讀出一致，並刪除了測試資料。 |
+
+## 每月 GitHub Actions 用量估算（Ticket 06）
+
+依 Ticket 05 實測（1 個航段對＝去回 2 個航段，一輪約 160–170 秒，含每次 fli 呼叫間隔 3 秒）拆解：
+
+- 每航段掃描 `s` ≈ 55 秒：全年拆 4 次 `search_dates`（每次最多 93 天），fli 約 43 秒，加 4 次間隔 12 秒。
+- 每個候選即時確認 `c` ≈ 14 秒：3 次 `search_flights`（來回＋兩張單程）約 5 秒，加 3 次間隔 9 秒。
+- 每個 job 固定開銷 1 分鐘（checkout、`uv sync`）；GitHub 以 job 為單位無條件進位到分鐘計費。
+
+```
+一輪分鐘 R(L, C, r) = ceil(1 + (L × s × r + C × c) / 60)   L＝每輪航段數，C＝候選數（上限 100），r＝掃描月數 / 12
+每月分鐘 = 31 × [ R(L, C, 1) + R(L, C, r_evening) + 2 ]  +  F × ( R(L, C, 1) − 1 )
+```
+
+`+ 2` 是兩次重試 job（該時段已成功時只花固定開銷），`F` 是每月主排程失敗後的完整重試次數（預留 4 次）。
+
+| 情境（L 航段、C 候選） | 全年掃描 | evening 只掃 3 個月 |
+|---|---|---|
+| 2、5（Ticket 05 試跑規模） | 322 | 291 |
+| 10、30 | 1,246 | 1,029 |
+| 20、50 | 2,104 | 1,701 |
+| 40、100 | 4,084 | 3,247 |
+| 10、100 | 2,302 | 2,085 |
+
+**決定：套用已核准備援「evening 只掃未來 3 個月」，固定生效**（`run_price_check.EVENING_SCAN_MONTHS = 3`，試跑也一樣）。依據：Ticket 01 量測每輪 40 航段時全年掃描約 2,698 分鐘／月，已不成立；上表約 20 航段、50 候選的規模，全年掃描就超過 2,000 分鐘，套用後約 1,700 分鐘。evening 的組合、一般價格與候選只用這 3 個月的價格；`leg_calendars_latest` 在 evening 會被 3 個月的價格覆蓋，走勢圖用的 `leg_calendars_daily` 仍是當天第一輪（通常是 morning）的資料。
+
+**剩餘風險（Ticket 06 回報，待 Coordinator 決定）**：即時確認是最大成本。每輪 100 個候選時，光確認就約 23 分鐘，套用備援後仍只容納每輪約 7 個航段。實際用量以 `runs.stats_json`（`duration_s`、`legs`、`candidates`）核對：
+
+```sql
+-- 每輪約＝程式耗時進位＋固定開銷 1 分鐘；skipped 列沒有 duration_s，每列另計 1 分鐘
+SELECT substr(slot_date, 1, 7) AS month,
+       sum(CASE WHEN status = 'skipped' THEN 1 ELSE CAST(json_extract(stats_json, '$.duration_s') / 60 AS INTEGER) + 2 END) AS approx_minutes
+FROM runs GROUP BY month;
+```

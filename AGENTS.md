@@ -7,7 +7,7 @@
 - `frontend/`：React + Vite + TypeScript；`npm run build` 輸出 `frontend/dist`，由 Worker 靜態資源提供。
 - `backend/`：Cloudflare Worker（`wrangler.toml`：D1 binding `DB`、靜態資源 binding `ASSETS`；只有 `/api/*` 進 Worker）。
 - `migrations/`：Wrangler D1 migrations（`backend/wrangler.toml` 的 `migrations_dir`）。已套用的檔案不得修改，變更一律新增下一號檔案。
-- `execution/price_check/`：查價程式（Python 3.12，GitHub Actions 執行），入口 `uv run python -m execution.price_check.run_price_check --slot morning|evening [--dry-run]`。
+- `execution/price_check/`：查價程式（Python 3.12，GitHub Actions 執行），入口 `uv run python -m execution.price_check.run_price_check --slot morning|evening [--dry-run]`（不加 `--dry-run` 為正式執行：寫正式 D1、寄信，只在 GitHub Actions 執行）。
 - `shared/`：前端與 Worker 共用的純 TypeScript（`subscription_validation.ts`：訂閱條件驗證，前端提示與 Worker 判定用同一份；`destination_validation.ts`：後台目的地單列驗證，Worker 儲存與前端「加入清單」共用）。不得 import 執行環境專屬模組。
 - `tests/backend/`：Worker 的 vitest（`@cloudflare/vitest-plugin`，即改名後的 vitest-pool-workers；本機模擬 D1，寄信與時鐘由測試注入）；共用驗證函式的測試也在這裡。
 - `tests/price_check/`：pytest；`fixtures/` 放錄好的 fli、Kiwi 回應（fli 為 `model_dump(mode="json")`，可用 `FlightResult.model_validate` 還原）。
@@ -47,6 +47,14 @@
   - Worker 寄管理連結信時產生新 token 並插入一列；**查價程式（06）每封彙整信也自行產生新 token，以 D1 HTTP API `INSERT INTO manage_tokens (token_hash, subscriber_id, created_at) VALUES (?, ?, ?)` 後放進信中**，不需 `TOKEN_PEPPER`、不存明文。
   - 驗證（04）：`SELECT subscriber_id FROM manage_tokens WHERE token_hash = ?`，找不到即無效。
 - **一次性連結**：表 `one_time_tokens`，`purpose` 為 `confirm_subscription`（24 小時）或 `admin_login`（15 分鐘）；有效＝`used_at IS NULL AND expires_at > 現在`，使用後寫 `used_at`。確認連結網址：`<站台>/confirm?token=<token>`。
+
+## 查價正式執行（Ticket 06 決定）
+
+- 排程：`.github/workflows/price-check.yml`（UTC 01:17／11:17 主排程、01:47／11:47 重試；`concurrency` 全域一組 `price-check`＋`queue: max`：任何兩輪都不並行，避免同時讀到同一份寄信紀錄而重複寄或超過每日上限；等待中的執行最多排 100 個、不互相取代。GitHub 不保證排隊順序，所以不依順序辨識主排程／重試）。workflow 只決定 `--slot`；第幾次嘗試、是否略過、是否通知都由程式依 `runs` 判斷（`services/run_health_monitor.py`）。
+- `runs`：每次執行一列，`attempt`＝同一 `slot_date`＋`slot` 已有的最大 attempt＋1；該時段已有 `success` 時寫一列 `skipped` 後結束。時段失敗＝有紀錄但沒有 `success`。第 2 次嘗試失敗、且上一個時段也失敗時寄失敗通知給 `ADMIN_EMAIL`。`source` 目前固定 `google`（Kiwi 屬 Ticket 07）。`stats_json` 含 `duration_s`、`legs`、`candidates`、`offers`、`mail_sent`、`mail_failed`、`scan_months`、`quote_failed`。
+- `run_events` 只經 `execution/price_check/run_event_logger.py` 寫入；訊息一律經 `redact`（email 遮罩、`token=` 值與機密值換成 `***`）；寫入失敗只印到 Actions 紀錄、不中止本輪。即時確認失敗每輪彙總成一筆 WARNING（`quote_failed`）。掃描例外在呼叫邊界標 `source`（google），不靠例外模組名。每輪收尾刪除 90 天前的紀錄。
+- 寄信：`integrations/gmail_smtp_sender.py`（smtplib 465，同一輪共用一條連線）。寄信**前**以單一陳述式寫入整封信的 `notifications`（同一封共用 `digest_id`、`sent_at`），寄送失敗才刪除——同一行程鍵寧可少寄、不重寄；紀錄寫不進去就不寄。有任何一封寄送失敗，該輪記為 `failed`，重試時只補寄沒寄成的。
+- evening 只掃未來 3 個月（Actions 用量備援，估算見 `docs/planning/architecture.md`）。
 
 ## 寄信頻率限制（Ticket 03 決定，08 沿用）
 
