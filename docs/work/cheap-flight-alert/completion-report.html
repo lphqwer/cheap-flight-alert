@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>便宜機票通知網站 完成報告</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", sans-serif; color: #1c2330; background: #fff; line-height: 1.65; max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 36px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #e3e7ee; }
+  h3 { font-size: 1rem; margin: 20px 0 6px; }
+  p, li { font-size: .95rem; }
+  .meta { color: #5a6475; font-size: .85rem; }
+  .box { border: 1px solid #d5dbe6; border-radius: 8px; padding: 12px 16px; margin: 14px 0; }
+  .todo { border-left: 5px solid #b45309; background: #fffaf0; }
+  .ok { border-left: 5px solid #15803d; background: #f4fbf6; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; margin: 8px 0; }
+  th, td { border: 1px solid #d5dbe6; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f3f5f9; white-space: nowrap; }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+  pre { background: #f6f7f9; border: 1px solid #e3e7ee; border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  details { margin: 10px 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  .tag { display: inline-block; border: 1px solid; border-radius: 4px; padding: 0 6px; font-size: .78rem; white-space: nowrap; }
+  .done { color: #15803d; } .part { color: #b45309; } .wait { color: #1d4ed8; }
+</style>
+</head>
+<body>
+
+<h1>便宜機票通知網站（cheap-flight-alert）完成報告</h1>
+<p class="meta">2026-12-07｜本機 <code>main</code> = <code>766f7c8</code>（比 <code>origin/main</code> 多 27 個 commit，尚未 push）｜Spec：<code>docs/work/cheap-flight-alert/spec.md</code></p>
+
+<div class="box ok">
+  <strong>結論：9 張 Ticket 全部實作完成、通過兩位獨立 Reviewer、合併進本機 <code>main</code>。</strong>
+  在合併後的版本上，自動測試全數通過；我用瀏覽器實際走完訂閱、確認、管理、取消與後台流程；並對真實的 Google Flights 與 Kiwi 跑出一封含真實價格與可開啟訂票連結的彙整信。
+</div>
+
+<div class="box todo">
+  <strong>尚未完成、需要你處理的事</strong>
+  <ul>
+    <li><strong>還沒上線。</strong>程式只在本機 <code>main</code>，沒有 push、沒有部署、沒有寫入正式 D1、沒有從 Gmail 寄出任何信。上線步驟見下方「上線步驟」。</li>
+    <li><strong>以下項目本機無法驗證，要上線後確認：</strong>GitHub Actions 是否準時觸發並接受 <code>queue: max</code> 設定；真實 Gmail 寄出的彙整信與 <code>List-Unsubscribe</code>；正式 D1 的 HTTP API（<code>INSERT … RETURNING</code>、<code>json_each</code>）；實際每輪耗時與每月分鐘數；Google 在 GitHub Actions 上被擋的頻率。</li>
+    <li><strong>請你做一次最終畫面確認</strong>（見「請你確認的畫面」）。</li>
+  </ul>
+</div>
+
+<h2>你拿到的那封真實價格彙整信</h2>
+<p>測試訂閱者由我在瀏覽器訂閱頁建立：台北出發、東京與曼谷、隨時都行、3–5 天、只要直飛、門檻 20%。接著用合併後的 <code>main</code> 以試跑模式查價（真實 Google Flights 與 Kiwi、本機拋棄式資料庫、不寄信）。</p>
+<ul>
+  <li>掃描 4 個航段、組合 1,557 個行程、算出 66 組一般價格、挑出 10 個候選（東京 5 個、曼谷 5 個，正好是每城市上限）。</li>
+  <li>即時確認時 Google 對 8 個候選回報錯誤（本機 IP 被限流），這 8 個改由 Kiwi 接手確認。最後保留 3 個行程，其中 1 個是 Kiwi 確認的。整輪 435 秒。</li>
+  <li>我用瀏覽器打開第 1 筆的 Google Flights 連結：頁面顯示台北⇄曼谷、泰國獅航、4/26–4/28、總價 $6,574，與信中一致；Google 自己的價格分析也寫「屬於低價位，比平常便宜 $2,881」。第 3 筆的 Kiwi 連結開啟後是台北⇄曼谷 12/20–12/24 泰國獅航的訂票頁。</li>
+</ul>
+<p>檔案：<code>D:\workstationD\cheap-flight-alert\cheap-flight-alert_data\temporary\outbox\acceptance_20261207_real_prices.txt</code>（執行紀錄在同層上一級的 <code>acceptance_20261207_realrun.log</code>）</p>
+<details>
+  <summary>彙整信全文（管理連結為試跑用的佔位值）</summary>
+<pre>To: friend@example.test
+Subject: 便宜機票通知：3 個行程，曼谷 NT$6,574 起（便宜 27%）
+
+您好，本次查價找到 3 個符合您條件、且已即時確認的便宜行程（依便宜程度排序）：
+
+1. 台北（TPE,TSA） → 曼谷 → 台北（TPE,TSA）
+   去程：2027-04-26（一）　回程：2027-04-28（三），共 3 天
+   航空公司：SL｜直飛
+   價格：NT$6,574（一般價格 NT$9,040，便宜 27%）
+   票種：來回票
+   Google Flights：https://www.google.com/travel/flights/booking?tfs=…
+   Kiwi：NT$7,199　https://kiwi.com/u/p7zs8sr68w
+   確認時間：2026-12-07 16:18（台灣時間）
+   ※ 含廉價航空，票價可能不含托運行李。
+
+2. 台北（TPE,TSA） → 東京 → 台北（TPE,TSA）
+   去程：2027-01-08（五）　回程：2027-01-12（二），共 5 天
+   航空公司：MM、TR｜直飛
+   價格：NT$8,859（一般價格 NT$11,461，便宜 22%）
+   票種：兩張單程（需分別訂購）
+   Google Flights（去程）：https://www.google.com/travel/flights/booking?tfs=…
+   Google Flights（回程）：https://www.google.com/travel/flights/booking?tfs=…
+   Kiwi：NT$9,782　https://kiwi.com/u/s4v3dyc49g
+   確認時間：2026-12-07 16:19（台灣時間）
+   ※ 含廉價航空，票價可能不含托運行李。
+
+3. 台北（TPE,TSA） → 曼谷 → 台北（TPE,TSA）
+   去程：2026-12-20（日）　回程：2026-12-24（四），共 5 天
+   航空公司：SL｜直飛
+   價格：NT$8,133（一般價格 NT$10,438，便宜 22%）
+   票種：來回票
+   確認來源：Kiwi（Google Flights 本輪無法查詢，價格為 Kiwi 報價）
+   Kiwi 訂票：https://kiwi.com/u/9ppfdczbng
+   確認時間：2026-12-07 16:18（台灣時間）
+   ※ 含廉價航空，票價可能不含托運行李。
+
+價格與座位以訂票頁為準：確認後到您開啟訂票頁之間，仍可能售完或變價。
+
+管理訂閱：…/manage?token=dry-run-preview
+取消訂閱：…/manage?token=dry-run-preview&amp;action=unsubscribe</pre>
+</details>
+
+<h2>驗收條件逐項狀態</h2>
+<p>依 Spec 的 18 項驗收條件。「完成」＝有自動測試且（適用時）已在本機實際操作；「待上線確認」＝程式與測試已完成，但最後一段必須在正式環境才看得到。</p>
+<div class="scroll">
+<table>
+  <tr><th>#</th><th>驗收條件</th><th>狀態</th><th>依據</th></tr>
+  <tr><td>1</td><td>邀請碼訂閱、確認信、錯誤邀請碼拒絕、24 小時失效</td><td><span class="tag done">完成</span></td><td>瀏覽器實測＋vitest</td></tr>
+  <tr><td>2</td><td>違反驗證規則被拒並顯示原因</td><td><span class="tag done">完成</span></td><td>瀏覽器實測＋vitest</td></tr>
+  <tr><td>3</td><td>已訂閱 email 再訂閱只收到管理連結、回應相同</td><td><span class="tag done">完成</span></td><td>瀏覽器實測＋vitest</td></tr>
+  <tr><td>4</td><td>同一 email 5 分鐘內只寄 1 封</td><td><span class="tag done">完成</span></td><td>vitest</td></tr>
+  <tr><td>5</td><td>管理連結修改與取消，取消後名額減 1</td><td><span class="tag done">完成</span></td><td>瀏覽器實測（人數 1→0）＋vitest</td></tr>
+  <tr><td>6</td><td>額滿時訂閱頁與確認連結顯示名額已滿</td><td><span class="tag done">完成</span></td><td>vitest（未在瀏覽器操作）</td></tr>
+  <tr><td>7</td><td>電腦關機時 9:17、19:17 自動查價，只查有人訂閱的航段</td><td><span class="tag wait">待上線確認</span></td><td>workflow 與程式已完成、有測試；實際排程觸發未驗證</td></tr>
+  <tr><td>8</td><td>新勾選的國家下一輪即可判斷</td><td><span class="tag done">完成</span></td><td>pytest</td></tr>
+  <tr><td>9</td><td>某月份少於 7 個日期有價格時不產生候選</td><td><span class="tag done">完成</span></td><td>pytest（Ticket 02）</td></tr>
+  <tr><td>10</td><td>即時確認查不到或價格不符的不寄</td><td><span class="tag done">完成</span></td><td>pytest＋真實試跑（10 個候選只保留 3 個）</td></tr>
+  <tr><td>11</td><td>符合條件者收到彙整信，內容齊全、連結可開啟</td><td><span class="tag part">部分完成</span></td><td>真實試跑產出信件、連結已用瀏覽器開啟；真正從 Gmail 寄出未驗證</td></tr>
+  <tr><td>12</td><td>同行程不重寄（除非再降 5%）、一天最多 2 封</td><td><span class="tag done">完成</span></td><td>pytest（含重試輪與故障注入）</td></tr>
+  <tr><td>13</td><td>失敗 30 分鐘後重試、連續 2 時段失敗通知管理者</td><td><span class="tag wait">待上線確認</span></td><td>邏輯有 pytest；實際排程與寄信未驗證</td></tr>
+  <tr><td>14</td><td><code>runs</code>、<code>run_events</code> 紀錄、遮罩、90 天清除</td><td><span class="tag done">完成</span></td><td>pytest</td></tr>
+  <tr><td>15</td><td>後台只能經登入連結進入，7 項功能可用</td><td><span class="tag done">完成</span></td><td>瀏覽器實測 7 個分頁＋vitest</td></tr>
+  <tr><td>16</td><td>更換邀請碼後舊碼失效、已訂閱者不受影響</td><td><span class="tag done">完成</span></td><td>vitest（未在瀏覽器操作換碼）</td></tr>
+  <tr><td>17</td><td><code>--dry-run</code> 不寄信、不寫正式資料庫</td><td><span class="tag done">完成</span></td><td>pytest＋真實試跑</td></tr>
+  <tr><td>18</td><td>每月花費 0 元</td><td><span class="tag wait">待上線確認</span></td><td>只用免費方案；用量為估算，見「已知風險」</td></tr>
+</table>
+</div>
+
+<h2>核准後變更（都已寫入 Spec 文末「補充」）</h2>
+<div class="scroll">
+<table>
+  <tr><th>日期</th><th>變更</th><th>原因</th></tr>
+  <tr><td>12-04</td><td>後台顯示目前邀請碼並可一鍵複製（資料庫另存明文）</td><td>你的要求</td></tr>
+  <tr><td>12-07</td><td>A 出 B 回的即時確認只比兩張單程；也不提供 Kiwi 第二意見、不由 Kiwi 接手</td><td>fli 0.11.1 與 Kiwi 都不支援開口行程查詢</td></tr>
+  <tr><td>12-07</td><td>「查詢間隔數秒」定義為每次 fli 呼叫間隔 3 秒，fli 內部每秒最多 10 個請求</td><td>逐請求間隔 3 秒一輪要約 12 小時</td></tr>
+  <tr><td>12-07</td><td>Google 報價因錯誤失敗時由 Kiwi 接手即時確認；全部候選都因錯誤確認不到時該輪記為失敗</td><td>Google 被擋時原本寄不出信且記為成功</td></tr>
+  <tr><td>12-07</td><td>Kiwi 備援掃描一律只掃未來 3 個月</td><td>Kiwi 整年掃描每航段約 140 秒</td></tr>
+  <tr><td>12-07</td><td>每輪候選最多 15 個、同一城市最多 5 個（原為 100 個）</td><td>控制用量與請求量，避免單一城市佔滿名額</td></tr>
+</table>
+</div>
+<p>另外實作時依已核准備援決定：晚間時段只掃未來 3 個月（GitHub Actions 用量）。</p>
+
+<h2>各 Ticket 成果與審查</h2>
+<div class="scroll">
+<table>
+  <tr><th>Ticket</th><th>使用者看得到的結果</th><th>最終 snapshot</th><th>審查輪數與主要修正</th></tr>
+  <tr><td>01–03</td><td>專案骨架、資料庫、可行性實測；查價判斷邏輯；訂閱與確認</td><td>先前 session</td><td>先前 session 完成並合併，本次未重審</td></tr>
+  <tr><td>04 管理訂閱</td><td>信中連結可查看、修改、取消訂閱</td><td><code>b5548cb</code> r3</td><td>3 輪。取消後舊確認連結失效；下架城市會列出名稱；pending 也能取消</td></tr>
+  <tr><td>08 後台登入與設定</td><td>登入連結、門檻與名額、邀請碼、訂閱者、目的地</td><td><code>825b207</code> r3</td><td>3 輪。登入核銷與 session 同一交易；邀請碼不進程序參數也不落檔；可改國家名稱</td></tr>
+  <tr><td>05 掃描與試跑</td><td>真實 Google Flights 掃描、即時確認、試跑產信</td><td><code>f874029</code> r3</td><td>3 輪。檢查去回時間順序；城市以代碼為鍵；航段明確帶方向；試跑不寫真 token</td></tr>
+  <tr><td>09 後台監控頁</td><td>查價狀態、寄信紀錄、價格走勢圖</td><td><code>ad73bd6</code> r3</td><td>3 輪。走勢圖依日期間距；舊請求不覆蓋畫面；新增查詢索引</td></tr>
+  <tr><td>06 寄信與排程</td><td>正式寄信、排程、重試、失敗通知、執行紀錄</td><td><code>7bd2ce8</code> r3</td><td>3 輪。寄信前先寫紀錄避免重寄；全域排隊避免並行重寄；確認失敗寫入紀錄</td></tr>
+  <tr><td>07 Kiwi</td><td>Kiwi 第二意見、備援掃描、接手確認</td><td><code>b28581a</code> r5</td><td>5 輪。Kiwi 接手確認；核對回應日期；警告標明票源；候選上限 15／每城市 5</td></tr>
+</table>
+</div>
+
+<h3>執行環境與每張票的實際配置</h3>
+<p>環境：WSL（Ubuntu）內的 git worktree <code>~/cfa-wt/</code>；設定來源為預設值加上你的指示（無 <code>.milktea/agent-settings.yaml</code>）。Coordinator 為 Claude Fable 5.2。</p>
+<div class="scroll">
+<table>
+  <tr><th>Ticket</th><th>Developer</th><th>Reviewer A（Spec）</th><th>Reviewer B（Standards）</th></tr>
+  <tr><td>01–03</td><td colspan="3">unknown（先前 session，本次沒有紀錄）</td></tr>
+  <tr><td>04、08、05</td><td>Claude Opus 5.5（<code>claude-opus-5-5</code>，本 session 的 subagent；推理強度 unknown）</td><td>Codex CLI 0.172.0，<code>gpt-6.2-astra</code>／high</td><td>Codex CLI 0.172.0，<code>gpt-6.2-sol</code>／CLI 回報 none</td></tr>
+  <tr><td>09、06、07</td><td>同上</td><td>Antigravity CLI 1.5.21（<code>agy -p</code>，plan 模式＋唯讀指令白名單），<code>gemini-4-neon-high</code></td><td>同上</td></tr>
+</table>
+</div>
+<ul>
+  <li>Developer 模型由你指定為 Opus，沒有套用難度選模。原訂用 WSL 的 <code>claude</code> CLI，因該帳號撞到 5 小時用量上限，改用本 session 的 Opus subagent（實測自報 <code>claude-opus-5-5</code>）。</li>
+  <li>Reviewer 不適用難度路由。Codex 沙箱無法啟動 Workers 測試，Gemini 只能執行唯讀指令，所以測試結果由 Coordinator 在沙箱外對同一 snapshot 重跑後提供。</li>
+  <li>09 的第一輪 Gemini 審查有兩次因 headless 權限沒有產出，第三次成功；06 第一輪交給 Reviewer 的測試證據文字沒有成功代入，兩位 Reviewer 都如實註明，結論靠自行閱讀與重現得出。</li>
+</ul>
+
+<h2>驗證結果</h2>
+<h3>合併後 <code>main</code>（<code>766f7c8</code>）的自動測試</h3>
+<div class="scroll">
+<table>
+  <tr><th>指令</th><th>結果</th></tr>
+  <tr><td><code>cd backend &amp;&amp; npx tsc --noEmit</code></td><td>退出碼 0</td></tr>
+  <tr><td><code>cd backend &amp;&amp; npm test</code></td><td>152 passed</td></tr>
+  <tr><td><code>cd frontend &amp;&amp; npm run build</code></td><td>退出碼 0</td></tr>
+  <tr><td><code>uv run pytest -q</code></td><td>161 passed</td></tr>
+</table>
+</div>
+
+<h3>瀏覽器實際操作（本機站台、拋棄式資料庫、信件只印在 console）</h3>
+<div class="scroll">
+<table>
+  <tr><th>流程</th><th>觀察到的結果</th></tr>
+  <tr><td>訂閱表單驗證</td><td>缺出發地、缺日期時顯示對應的紅字提示</td></tr>
+  <tr><td>錯誤邀請碼</td><td>顯示「邀請碼錯誤」</td></tr>
+  <tr><td>正確訂閱與確認</td><td>顯示已收到申請；確認連結第一次「訂閱成功」，第二次「確認連結無效或已過期」</td></tr>
+  <tr><td>重複訂閱</td><td>回應文字與新訂閱相同；產生的是「管理訂閱連結」信，原條件沒有被覆蓋</td></tr>
+  <tr><td>管理訂閱</td><td>顯示原條件（東京、曼谷、台北、隨時都行、3–5 天、直飛、20%）；門檻改 30 儲存後重新整理仍是 30；竄改的 token 顯示「管理連結無效」</td></tr>
+  <tr><td>取消訂閱</td><td>先顯示確認畫面，確定後顯示「已取消訂閱」；後台人數由 1／50 變 0／50</td></tr>
+  <tr><td>後台登入</td><td>未登入只看到登入表單、API 回 401；非管理者與管理者 email 的回應相同，只有管理者產生登入信</td></tr>
+  <tr><td>後台設定與邀請碼</td><td>預設門檻改 25 後公開設定立即變 25；邀請碼分頁顯示目前邀請碼</td></tr>
+  <tr><td>後台監控（Ticket 09 驗收時）</td><td>查價狀態、寄信紀錄、走勢圖皆與測試資料一致；手機寬度無水平捲動</td></tr>
+  <tr><td>真實查價後的走勢頁</td><td>下拉選單出現台北⇄東京、台北⇄曼谷四條航段，台北→東京顯示最新 NT$3,260</td></tr>
+</table>
+</div>
+<p>沒有在瀏覽器操作到的：額滿畫面、在後台更換邀請碼與停用訂閱者、新增或停用城市、各分頁完全沒資料時的畫面。這些只有自動測試覆蓋。</p>
+
+<h2>已知風險</h2>
+<ul>
+  <li><strong>Google Flights 會擋自動查詢。</strong>它是非官方介面。Ticket 01 在 GitHub Actions 測 4 次有 2 次被擋；今天本機多次被部分限流。被擋時系統會改用 Kiwi 掃描與確認，但通知會變少。</li>
+  <li><strong>Google 只是部分限流時不會觸發 Kiwi 備援掃描。</strong>它只會少回一些日期、不報錯，價格表變稀疏。未處理，上線後觀察。</li>
+  <li><strong>每月 GitHub Actions 用量是估算。</strong>依 <code>docs/planning/architecture.md</code> 的估算，航段數超過大約 30–35 個時仍可能超過 2,000 分鐘。航段數取決於訂閱者勾選的城市與出發地。</li>
+  <li><strong>候選上限的取捨。</strong>每輪最多確認 15 個行程、每城市 5 個，排在後面的要等之後的輪次。數字是 <code>candidate_selector.py</code> 的 <code>MAX_CANDIDATES</code>、<code>MAX_PER_CITY</code>。</li>
+  <li><strong>「寧可少寄、不重寄」。</strong>通知紀錄在寄信前寫入；若寫入後、寄出前工作被中斷，該訂閱者這次會少收那些行程。</li>
+  <li><strong>資料庫本身不可用時</strong>，<code>runs</code> 寫不進去、也發不出失敗通知，只能靠 GitHub 內建的 workflow 失敗通知。</li>
+  <li><strong>設定邀請碼的腳本只能在 Linux 或 WSL 執行</strong>，且對正式 D1 的 <code>--remote</code> 路徑沒有實測。也可以改在後台直接更換邀請碼。</li>
+  <li><strong>畫面小瑕疵：</strong>走勢圖只有一個資料點時，X 軸兩端標同一個日期。</li>
+</ul>
+
+<h2>上線步驟</h2>
+<p>完整步驟在 <code>scripts/smoke/README.md</code>（第 15 步為上線確認）。以下是這次新增、你需要知道的重點；我沒有執行其中任何一步。</p>
+<ol>
+  <li>檢視後把本機 <code>main</code> push 到 GitHub（27 個 commit）。</li>
+  <li>對正式 D1 套用尚未套用的 migrations。這次新增 <code>0005</code>（邀請碼明文欄位）與 <code>0006</code>（走勢查詢索引）；編號沒有 0004。</li>
+  <li>確認 Worker Secrets 與 GitHub Secrets 已設定（名稱列在 Spec「機密設定」與 <code>config/.env.example</code>），部署 Worker。</li>
+  <li>設定邀請碼（在 WSL 執行 <code>scripts/set_invite_code.py</code>，或登入後台更換）。</li>
+  <li>用自己的 email 訂閱並確認，手動觸發一次 <code>price-check</code> workflow，確認收到彙整信、<code>List-Unsubscribe</code> 與管理連結可用。注意：手動觸發會寄真實信給所有 active 訂閱者，並算當天該時段的一次嘗試。</li>
+  <li>之後幾天看後台「查價狀態」：每輪的資料來源是 google 還是 kiwi、是否準時、<code>stats_json</code> 的耗時。</li>
+</ol>
+<p><strong>回復方式：</strong>Worker 重新部署上一版；查價程式以 Git 版本回復；要暫停查價可停用 <code>price-check</code> workflow。migrations 只新增欄位與索引，不需要回退。</p>
+
+<h2>請你確認的畫面</h2>
+<p>本機沒有常駐站台。要看畫面時在專案根目錄啟動預覽設定 <code>accept-local</code>（<code>.claude/launch.json</code>），網址 <code>http://localhost:8793</code>，測試邀請碼 <code>test-invite</code>，管理者 email <code>admin@example.test</code>，信件與登入連結會印在伺服器輸出。這是拋棄式資料庫，每次啟動都會清空。</p>
+<ul>
+  <li><code>http://localhost:8793/</code>：訂閱表單的版面、國家與城市勾選、手機寬度。</li>
+  <li><code>http://localhost:8793/manage?token=…</code>：管理頁是否清楚（連結取自伺服器輸出的管理連結信）。</li>
+  <li><code>http://localhost:8793/admin</code>：七個分頁的版面，特別是價格走勢圖。</li>
+  <li>上面那封彙整信的文字與排版是否是你要的樣子。</li>
+</ul>
+
+<h2>之後可以考慮、這次沒有做的</h2>
+<ul>
+  <li>Google 被擋時等一分鐘重試；被擋的時段讓 30 分鐘後的重試再試一次 Google。</li>
+  <li>連續多個時段都是 Kiwi 時寄信提醒管理者。</li>
+  <li>實測攜程「最低價日曆」對台灣出發航線的資料，作為請求量低很多的掃描來源。</li>
+  <li>SerpApi 免費額度（每月 250 次）作為寄信前確認的第二備援。</li>
+</ul>
+
+</body>
+</html>
