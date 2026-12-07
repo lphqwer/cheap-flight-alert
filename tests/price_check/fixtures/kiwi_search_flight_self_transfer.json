@@ -1,0 +1,257 @@
+{
+ "arguments": {
+  "flyFrom": "KHH",
+  "flyTo": "PRG",
+  "departureDate": "10/03/2027",
+  "returnDate": "20/03/2027",
+  "max_sector_stopovers": 1,
+  "currency": "TWD",
+  "locale": "en",
+  "adults": 1,
+  "cabinClass": "M"
+ },
+ "is_error": false,
+ "content_text": [],
+ "structured_content": {
+  "query": "KHH → PRG on 10/03/2027, returning 20/03/2027, 1 adult, economy [≤1 stops/sector]",
+  "currency": "TWD",
+  "passengers": {
+   "adults": 1,
+   "children": 0,
+   "infants": 0
+  },
+  "resultsCount": 6,
+  "itineraries": [
+   {
+    "id": "1c9f09935197000050a8849b_0|0993145c519800008b8e8dc2_0|145c075651a100002779ef42_0|17891c9f51a30000fbce8502_0|145c075651a100002779ef42_1",
+    "tripType": "return",
+    "price": 52818.0,
+    "priceFormatted": "52818 TWD",
+    "totalDurationSeconds": 237600,
+    "bookingUrl": "https://kiwi.com/u/r65mc4g38u",
+    "imageId": "prague_cz",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 0,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "KHH",
+     "to": "PRG",
+     "departureTime": "2027-03-10T17:00:00",
+     "arrivalTime": "2027-03-11T16:20:00",
+     "durationSeconds": 109200,
+     "stops": 1,
+     "route": [
+      "KHH",
+      "ICN",
+      "PRG"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "KHH",
+       "to": "ICN",
+       "fromCity": "Kaohsiung",
+       "toCity": "Seoul",
+       "fromName": "Kaohsiung International",
+       "toName": "Incheon International",
+       "fromCountry": "Taiwan",
+       "toCountry": "South Korea",
+       "departureTime": "2027-03-10T17:00:00",
+       "arrivalTime": "2027-03-10T20:45:00",
+       "durationSeconds": 9900,
+       "carrier": "TW",
+       "carrierName": "Tway Airlines",
+       "flightNumber": "TW672",
+       "cabinClass": "Economy"
+      },
+      {
+       "from": "ICN",
+       "to": "PRG",
+       "fromCity": "Seoul",
+       "toCity": "Prague",
+       "fromName": "Incheon International",
+       "toName": "Václav Havel Airport Prague",
+       "fromCountry": "South Korea",
+       "toCountry": "Czechia",
+       "departureTime": "2027-03-11T10:50:00",
+       "arrivalTime": "2027-03-11T16:20:00",
+       "durationSeconds": 48600,
+       "carrier": "KE",
+       "carrierName": "Korean Air",
+       "flightNumber": "KE969",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": {
+     "from": "PRG",
+     "to": "KHH",
+     "departureTime": "2027-03-20T20:35:00",
+     "arrivalTime": "2027-03-22T15:15:00",
+     "durationSeconds": 128400,
+     "stops": 1,
+     "route": [
+      "PRG",
+      "HAN",
+      "KHH"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "PRG",
+       "to": "HAN",
+       "fromCity": "Prague",
+       "toCity": "Hanoi",
+       "fromName": "Václav Havel Airport Prague",
+       "toName": "Noi Bai International",
+       "fromCountry": "Czechia",
+       "toCountry": "Vietnam",
+       "departureTime": "2027-03-20T20:35:00",
+       "arrivalTime": "2027-03-21T16:50:00",
+       "durationSeconds": 51300,
+       "carrier": "VJ",
+       "carrierName": "VietJet Air",
+       "flightNumber": "VJ32",
+       "cabinClass": "Economy"
+      },
+      {
+       "from": "HAN",
+       "to": "KHH",
+       "fromCity": "Hanoi",
+       "toCity": "Kaohsiung",
+       "fromName": "Noi Bai International",
+       "toName": "Kaohsiung International",
+       "fromCountry": "Vietnam",
+       "toCountry": "Taiwan",
+       "departureTime": "2027-03-22T11:45:00",
+       "arrivalTime": "2027-03-22T15:15:00",
+       "durationSeconds": 9000,
+       "carrier": "VJ",
+       "carrierName": "VietJet Air",
+       "flightNumber": "VJ946",
+       "cabinClass": "Economy"
+      }
+     ]
+    }
+   },
+   {
+    "id": "1c9f09935197000050a8849b_0|0993145c519800008b8e8dc2_0|145c075651a100002779ef42_0|17891c9f51a20000c78c352f_0|145c075651a100002779ef42_1",
+    "tripType": "return",
+    "price": 56883.0,
+    "priceFormatted": "56883 TWD",
+    "totalDurationSeconds": 174300,
+    "bookingUrl": "https://kiwi.com/u/72y2nwrdhx",
+    "imageId": "prague_cz",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 0,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "KHH",
+     "to": "PRG",
+     "departureTime": "2027-03-10T17:00:00",
+     "arrivalTime": "2027-03-11T16:20:00",
+     "durationSeconds": 109200,
+     "stops": 1,
+     "route": [
+      "KHH",
+      "ICN",
+      "PRG"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "KHH",
+       "to": "ICN",
+       "fromCity": "Kaohsiung",
+       "toCity": "Seoul",
+       "fromName": "Kaohsiung International",
+       "toName": "Incheon International",
+       "fromCountry": "Taiwan",
+       "toCountry": "South Korea",
+       "departureTime": "2027-03-10T17:00:00",
+       "arrivalTime": "2027-03-10T20:45:00",
+       "durationSeconds": 9900,
+       "carrier": "TW",
+       "carrierName": "Tway Airlines",
+       "flightNumber": "TW672",
+       "cabinClass": "Economy"
+      },
+      {
+       "from": "ICN",
+       "to": "PRG",
+       "fromCity": "Seoul",
+       "toCity": "Prague",
+       "fromName": "Incheon International",
+       "toName": "Václav Havel Airport Prague",
+       "fromCountry": "South Korea",
+       "toCountry": "Czechia",
+       "departureTime": "2027-03-11T10:50:00",
+       "arrivalTime": "2027-03-11T16:20:00",
+       "durationSeconds": 48600,
+       "carrier": "KE",
+       "carrierName": "Korean Air",
+       "flightNumber": "KE969",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": {
+     "from": "PRG",
+     "to": "KHH",
+     "departureTime": "2027-03-20T20:35:00",
+     "arrivalTime": "2027-03-21T21:40:00",
+     "durationSeconds": 65100,
+     "stops": 1,
+     "route": [
+      "PRG",
+      "HAN",
+      "KHH"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "PRG",
+       "to": "HAN",
+       "fromCity": "Prague",
+       "toCity": "Hanoi",
+       "fromName": "Václav Havel Airport Prague",
+       "toName": "Noi Bai International",
+       "fromCountry": "Czechia",
+       "toCountry": "Vietnam",
+       "departureTime": "2027-03-20T20:35:00",
+       "arrivalTime": "2027-03-21T16:50:00",
+       "durationSeconds": 51300,
+       "carrier": "VJ",
+       "carrierName": "VietJet Air",
+       "flightNumber": "VJ32",
+       "cabinClass": "Economy"
+      },
+      {
+       "from": "HAN",
+       "to": "KHH",
+       "fromCity": "Hanoi",
+       "toCity": "Kaohsiung",
+       "fromName": "Noi Bai International",
+       "toName": "Kaohsiung International",
+       "fromCountry": "Vietnam",
+       "toCountry": "Taiwan",
+       "departureTime": "2027-03-21T18:20:00",
+       "arrivalTime": "2027-03-21T21:40:00",
+       "durationSeconds": 8400,
+       "carrier": "VN",
+       "carrierName": "Vietnam Airlines",
+       "flightNumber": "VN586",
+       "cabinClass": "Economy"
+      }
+     ]
+    }
+   }
+  ],
+  "searchTimeMs": 170,
+  "error": null
+ }
+}

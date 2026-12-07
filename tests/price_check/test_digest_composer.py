@@ -47,6 +47,12 @@ def test_sorted_by_discount_and_plain_offer_has_no_optional_notes(make_sub):
     assert "價格與座位以訂票頁為準" in d.text
 
 
+@pytest.mark.parametrize("google_st, kiwi_st", [(False, True), (True, True), (True, None)])
+def test_self_transfer_warning_from_google_or_kiwi_appears_once(make_sub, google_st, kiwi_st):
+    o = offer(7000, 10000, kiwi_price=6900, kiwi_url="https://kiwi.com/u/a", self_transfer=google_st, kiwi_self_transfer=kiwi_st)
+    assert compose_digest(make_sub(), [o], BASE, "t").text.count("⚠ 自行轉機") == 1
+
+
 def test_lcc_note_only_for_low_cost_carriers(make_sub):
     assert "托運行李" in compose_digest(make_sub(), [offer(5000, 10000, airlines=("MM",))], BASE, "t").text
 

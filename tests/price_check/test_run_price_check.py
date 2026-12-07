@@ -62,7 +62,9 @@ QUOTES = {
 
 def test_dry_run_scans_only_subscribed_legs_and_writes_confirmed_offers_to_outbox(db, tmp_path):
     client = FakeClient(QUOTES)
-    files = run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    result = run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    files = result.files
+    assert result.source == "google" and [o.kiwi_price for o in result.offers] == [None]  # 未提供 Kiwi：不查第二意見
 
     scans = [q[1:4] for q in client.queries if q[0] == "scan"]
     assert sorted(scans) == [("NRT,HND", "TPE,TSA", "nonstop"), ("TPE,TSA", "NRT,HND", "nonstop")]  # pending 的韓國不查
@@ -122,7 +124,7 @@ def test_quote_error_drops_only_that_candidate(db, tmp_path):
 
     ok = {**QUOTES, date(2027, 1, 15): Quote(7600, ("IT",), 0, "round_trip", "https://g/15")}
     logs = []
-    files = run_dry(db, Flaky(ok), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=logs.append)
+    files = run_dry(db, Flaky(ok), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=logs.append).files
     text = files[0].read_text(encoding="utf-8")
     assert "2027-01-15" in text and "2027-01-10" not in text
     assert any("即時確認失敗" in line and "2027-01-10" in line for line in logs)
@@ -158,8 +160,86 @@ def test_city_code_equal_to_an_origin_airport_code_keeps_leg_direction(db, tmp_p
 
 
 def test_no_offers_writes_no_mail_and_no_token(db, tmp_path):
-    files = run_dry(db, FakeClient({}), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    files = run_dry(db, FakeClient({}), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None).files
     assert files == [] and db.query("SELECT * FROM manage_tokens") == []
+
+
+# --- Kiwi（Ticket 07）---
+
+def _kiwi_body(name):
+    return json.loads((Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8"))["structured_content"]
+
+
+def _kiwi(*bodies):
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
+
+    queue = list(bodies)
+    return KiwiMcpClient(call=lambda args: queue.pop(0), sleep=lambda _: None, log=lambda _: None)
+
+
+def _run(db, tmp_path, client, kiwi, logs=None):
+    return run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED,
+                   log=(logs.append if logs is not None else lambda _: None), kiwi=kiwi)
+
+
+def test_confirmed_offer_carries_kiwi_price_and_link_into_the_dry_run_mail(db, tmp_path):
+    result = _run(db, tmp_path, FakeClient(QUOTES), _kiwi(_kiwi_body("kiwi_search_flight_roundtrip.json")))
+    assert [(o.kiwi_price, o.kiwi_url, o.kiwi_self_transfer) for o in result.offers] == [(8292, "https://kiwi.com/u/vdcktntg4g", False)]
+    text = result.files[0].read_text(encoding="utf-8")
+    assert "Kiwi：NT$8,292　https://kiwi.com/u/vdcktntg4g" in text and "自行轉機" not in text
+    assert "token=dry-run-preview" in text and db.query("SELECT * FROM manage_tokens") == []  # 試跑行為不變
+
+
+def test_kiwi_self_transfer_adds_the_warning(db, tmp_path):
+    kiwi = _kiwi(_kiwi_body("kiwi_search_flight_self_transfer.json"), _kiwi_body("kiwi_search_flight_self_transfer_disallowed.json"))
+    result = _run(db, tmp_path, FakeClient(QUOTES), kiwi)
+    assert result.offers[0].kiwi_self_transfer is True and result.offers[0].self_transfer is False
+    assert result.files[0].read_text(encoding="utf-8").count("⚠ 自行轉機") == 1
+
+
+def test_kiwi_failure_still_sends_the_google_result(db, tmp_path):
+    class Down:
+        def quote(self, *a):
+            raise ConnectionError("mcp.kiwi.com unreachable")
+
+    logs = []
+    result = _run(db, tmp_path, FakeClient(QUOTES), Down(), logs)
+    text = result.files[0].read_text(encoding="utf-8")
+    assert "NT$7,500" in text and "tfs=ok" in text and "Kiwi" not in text
+    assert result.offers[0].kiwi_price is None and any("Kiwi 第二意見失敗" in line for line in logs)
+
+
+class BlockedGoogle(FakeClient):
+    def scan(self, *a):
+        raise RuntimeError("SearchParseError: Priced 0 of 14 dates")
+
+
+class KiwiScanner(FakeClient):
+    """以 FakeClient 的價格表當 Kiwi 掃描結果；第二意見查無結果。"""
+
+    def quote(self, *a):
+        return None
+
+
+def test_google_scan_failure_switches_the_round_to_kiwi_scan(db, tmp_path):
+    kiwi, logs = KiwiScanner({}), []
+    result = _run(db, tmp_path, BlockedGoogle(QUOTES), kiwi, logs)
+
+    assert result.source == "kiwi"  # runs.source
+    assert sorted(q[1:4] for q in kiwi.queries if q[0] == "scan") == [("NRT,HND", "TPE,TSA", "nonstop"), ("TPE,TSA", "NRT,HND", "nonstop")]
+    assert [o.trip.depart for o in result.offers] == [date(2027, 1, 10)]  # Kiwi 價格表產生候選，照常即時確認
+    assert "2027-01-10" in result.files[0].read_text(encoding="utf-8")
+    assert {(r["source"]) for r in db.query("SELECT source FROM leg_calendars_latest")} == {"kiwi"}
+    assert {(r["source"]) for r in db.query("SELECT source FROM leg_calendars_daily")} == {"kiwi"}
+    assert any("改由 Kiwi 掃描" in line for line in logs)
+
+
+def test_round_fails_when_google_and_kiwi_scans_both_fail(db, tmp_path):
+    with pytest.raises(RuntimeError):
+        _run(db, tmp_path, BlockedGoogle(QUOTES), BlockedGoogle({}))
+    with pytest.raises(RuntimeError):  # 未提供 Kiwi：維持原行為
+        _run(db, tmp_path, BlockedGoogle(QUOTES), None)
+    assert db.query("SELECT * FROM leg_calendars_latest") == []
 
 
 def test_local_d1_uses_the_file_wrangler_derives_from_database_id(tmp_path):

@@ -78,7 +78,7 @@ def _offer_lines(i: int, o: ConfirmedOffer, city_names: Mapping[str, str]) -> li
     if o.kiwi_price is not None and o.kiwi_url:
         lines.append(f"   Kiwi：NT${o.kiwi_price:,}　{o.kiwi_url}")
     lines.append(f"   確認時間：{o.confirmed_at.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台灣時間）")
-    if o.self_transfer:
+    if o.self_transfer or o.kiwi_self_transfer:  # Google 或 Kiwi 任一張票為自行轉機，同一句警告只出現一次
         lines.append("   ⚠ 自行轉機：這是兩張不同的票拼成的行程，前段延誤導致趕不上後段時，航空公司不負責。")
     if LOW_COST_CARRIERS.intersection(o.airlines):
         lines.append("   ※ 含廉價航空，票價可能不含托運行李。")

@@ -1,0 +1,734 @@
+{
+ "arguments": {
+  "flyFrom": "TPE,TSA",
+  "flyTo": "NRT,HND",
+  "departureDate": "11/01/2027",
+  "departureDateTo": "17/01/2027",
+  "max_sector_stopovers": 0,
+  "currency": "TWD",
+  "locale": "en",
+  "adults": 1,
+  "cabinClass": "M"
+ },
+ "is_error": false,
+ "content_text": [],
+ "structured_content": {
+  "query": "TPE,TSA → NRT,HND on 11/01/2027–17/01/2027, 1 adult, economy [≤0 stops/sector]",
+  "currency": "TWD",
+  "passengers": {
+   "adults": 1,
+   "children": 0,
+   "infants": 0
+  },
+  "resultsCount": 15,
+  "itineraries": [
+   {
+    "id": "1712209f516200007f1f3fb6_0",
+    "tripType": "oneway",
+    "price": 6235.0,
+    "priceFormatted": "6235 TWD",
+    "totalDurationSeconds": 11400,
+    "bookingUrl": "https://kiwi.com/u/fd7k55p7d2",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-16T16:45:00",
+     "arrivalTime": "2027-01-16T20:55:00",
+     "durationSeconds": 11400,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-16T16:45:00",
+       "arrivalTime": "2027-01-16T20:55:00",
+       "durationSeconds": 11400,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK16",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f516100002c8f21d9_0",
+    "tripType": "oneway",
+    "price": 7108.0,
+    "priceFormatted": "7108 TWD",
+    "totalDurationSeconds": 11700,
+    "bookingUrl": "https://kiwi.com/u/hvu3v75844",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 0,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-15T12:10:00",
+     "arrivalTime": "2027-01-15T16:25:00",
+     "durationSeconds": 11700,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-15T12:10:00",
+       "arrivalTime": "2027-01-15T16:25:00",
+       "durationSeconds": 11700,
+       "carrier": "SL",
+       "carrierName": "Thai Lion Air",
+       "flightNumber": "SL394",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f51630000183e9384_0",
+    "tripType": "oneway",
+    "price": 7130.0,
+    "priceFormatted": "7130 TWD",
+    "totalDurationSeconds": 11700,
+    "bookingUrl": "https://kiwi.com/u/9mpgcyrfbb",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 0,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-17T12:10:00",
+     "arrivalTime": "2027-01-17T16:25:00",
+     "durationSeconds": 11700,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-17T12:10:00",
+       "arrivalTime": "2027-01-17T16:25:00",
+       "durationSeconds": 11700,
+       "carrier": "SL",
+       "carrierName": "Thai Lion Air",
+       "flightNumber": "SL394",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f515e0000584c7e2a_0",
+    "tripType": "oneway",
+    "price": 7360.0,
+    "priceFormatted": "7360 TWD",
+    "totalDurationSeconds": 11700,
+    "bookingUrl": "https://kiwi.com/u/4pjw68zzs2",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 0,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-12T12:10:00",
+     "arrivalTime": "2027-01-12T16:25:00",
+     "durationSeconds": 11700,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-12T12:10:00",
+       "arrivalTime": "2027-01-12T16:25:00",
+       "durationSeconds": 11700,
+       "carrier": "SL",
+       "carrierName": "Thai Lion Air",
+       "flightNumber": "SL394",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f515e0000ce332906_0",
+    "tripType": "oneway",
+    "price": 7608.0,
+    "priceFormatted": "7608 TWD",
+    "totalDurationSeconds": 10800,
+    "bookingUrl": "https://kiwi.com/u/bxy65yswju",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-12T06:35:00",
+     "arrivalTime": "2027-01-12T10:35:00",
+     "durationSeconds": 10800,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-12T06:35:00",
+       "arrivalTime": "2027-01-12T10:35:00",
+       "durationSeconds": 10800,
+       "carrier": "IT",
+       "carrierName": "Tigerair Taiwan",
+       "flightNumber": "IT200",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f5162000091115e9a_0",
+    "tripType": "oneway",
+    "price": 7636.0,
+    "priceFormatted": "7636 TWD",
+    "totalDurationSeconds": 11100,
+    "bookingUrl": "https://kiwi.com/u/6vvxmcfp8d",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-16T12:50:00",
+     "arrivalTime": "2027-01-16T16:55:00",
+     "durationSeconds": 11100,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-16T12:50:00",
+       "arrivalTime": "2027-01-16T16:55:00",
+       "durationSeconds": 11100,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK14",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f51610000721a12ae_0",
+    "tripType": "oneway",
+    "price": 7636.0,
+    "priceFormatted": "7636 TWD",
+    "totalDurationSeconds": 11100,
+    "bookingUrl": "https://kiwi.com/u/km79u7jmxd",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-15T12:50:00",
+     "arrivalTime": "2027-01-15T16:55:00",
+     "durationSeconds": 11100,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-15T12:50:00",
+       "arrivalTime": "2027-01-15T16:55:00",
+       "durationSeconds": 11100,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK14",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f515f0000ec937dc0_0",
+    "tripType": "oneway",
+    "price": 7640.0,
+    "priceFormatted": "7640 TWD",
+    "totalDurationSeconds": 11100,
+    "bookingUrl": "https://kiwi.com/u/6cmtrsurs5",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-13T12:50:00",
+     "arrivalTime": "2027-01-13T16:55:00",
+     "durationSeconds": 11100,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-13T12:50:00",
+       "arrivalTime": "2027-01-13T16:55:00",
+       "durationSeconds": 11100,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK14",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f516000004fe21880_0",
+    "tripType": "oneway",
+    "price": 7640.0,
+    "priceFormatted": "7640 TWD",
+    "totalDurationSeconds": 11100,
+    "bookingUrl": "https://kiwi.com/u/6ynyq62h8u",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-14T12:50:00",
+     "arrivalTime": "2027-01-14T16:55:00",
+     "durationSeconds": 11100,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-14T12:50:00",
+       "arrivalTime": "2027-01-14T16:55:00",
+       "durationSeconds": 11100,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK14",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f51600000a1ec79ac_0",
+    "tripType": "oneway",
+    "price": 7640.0,
+    "priceFormatted": "7640 TWD",
+    "totalDurationSeconds": 11400,
+    "bookingUrl": "https://kiwi.com/u/6p7fn4p4nd",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-14T16:45:00",
+     "arrivalTime": "2027-01-14T20:55:00",
+     "durationSeconds": 11400,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-14T16:45:00",
+       "arrivalTime": "2027-01-14T20:55:00",
+       "durationSeconds": 11400,
+       "carrier": "GK",
+       "carrierName": "Jetstar Japan",
+       "flightNumber": "GK16",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f516000008815e21c_0",
+    "tripType": "oneway",
+    "price": 7711.0,
+    "priceFormatted": "7711 TWD",
+    "totalDurationSeconds": 10800,
+    "bookingUrl": "https://kiwi.com/u/m5sdnnp8p5",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-14T15:35:00",
+     "arrivalTime": "2027-01-14T19:35:00",
+     "durationSeconds": 10800,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-14T15:35:00",
+       "arrivalTime": "2027-01-14T19:35:00",
+       "durationSeconds": 10800,
+       "carrier": "IT",
+       "carrierName": "Tigerair Taiwan",
+       "flightNumber": "IT202",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712209f515e0000203d482a_0",
+    "tripType": "oneway",
+    "price": 7715.0,
+    "priceFormatted": "7715 TWD",
+    "totalDurationSeconds": 10800,
+    "bookingUrl": "https://kiwi.com/u/ddpx4nynv2",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "NRT",
+     "departureTime": "2027-01-12T15:35:00",
+     "arrivalTime": "2027-01-12T19:35:00",
+     "durationSeconds": 10800,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "NRT"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "NRT",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Narita International",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-12T15:35:00",
+       "arrivalTime": "2027-01-12T19:35:00",
+       "durationSeconds": 10800,
+       "carrier": "IT",
+       "carrierName": "Tigerair Taiwan",
+       "flightNumber": "IT202",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712097b51620000e45fb193_0",
+    "tripType": "oneway",
+    "price": 7792.0,
+    "priceFormatted": "7792 TWD",
+    "totalDurationSeconds": 10500,
+    "bookingUrl": "https://kiwi.com/u/g6dh85m3ff",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "HND",
+     "departureTime": "2027-01-16T20:55:00",
+     "arrivalTime": "2027-01-17T00:50:00",
+     "durationSeconds": 10500,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "HND"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "HND",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Haneda",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-16T20:55:00",
+       "arrivalTime": "2027-01-17T00:50:00",
+       "durationSeconds": 10500,
+       "carrier": "MM",
+       "carrierName": "Peach Aviation",
+       "flightNumber": "MM860",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712097b515e0000b1cb1199_0",
+    "tripType": "oneway",
+    "price": 7800.0,
+    "priceFormatted": "7800 TWD",
+    "totalDurationSeconds": 10500,
+    "bookingUrl": "https://kiwi.com/u/6j5u82z5gt",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "HND",
+     "departureTime": "2027-01-12T20:55:00",
+     "arrivalTime": "2027-01-13T00:50:00",
+     "durationSeconds": 10500,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "HND"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "HND",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Haneda",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-12T20:55:00",
+       "arrivalTime": "2027-01-13T00:50:00",
+       "durationSeconds": 10500,
+       "carrier": "MM",
+       "carrierName": "Peach Aviation",
+       "flightNumber": "MM860",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   },
+   {
+    "id": "1712097b515f00006f9c8b5a_0",
+    "tripType": "oneway",
+    "price": 7800.0,
+    "priceFormatted": "7800 TWD",
+    "totalDurationSeconds": 10500,
+    "bookingUrl": "https://kiwi.com/u/w83c7v9k9q",
+    "imageId": "tokyo_jp",
+    "baggage": {
+     "personalItem": 1,
+     "cabinBag": 1,
+     "checkedBag": 0
+    },
+    "outbound": {
+     "from": "TPE",
+     "to": "HND",
+     "departureTime": "2027-01-13T20:55:00",
+     "arrivalTime": "2027-01-14T00:50:00",
+     "durationSeconds": 10500,
+     "stops": 0,
+     "route": [
+      "TPE",
+      "HND"
+     ],
+     "cabinClass": "Economy",
+     "segments": [
+      {
+       "from": "TPE",
+       "to": "HND",
+       "fromCity": "Taipei",
+       "toCity": "Tokyo",
+       "fromName": "Taiwan Taoyuan International",
+       "toName": "Haneda",
+       "fromCountry": "Taiwan",
+       "toCountry": "Japan",
+       "departureTime": "2027-01-13T20:55:00",
+       "arrivalTime": "2027-01-14T00:50:00",
+       "durationSeconds": 10500,
+       "carrier": "MM",
+       "carrierName": "Peach Aviation",
+       "flightNumber": "MM860",
+       "cabinClass": "Economy"
+      }
+     ]
+    },
+    "inbound": null
+   }
+  ],
+  "searchTimeMs": 449,
+  "error": null
+ }
+}

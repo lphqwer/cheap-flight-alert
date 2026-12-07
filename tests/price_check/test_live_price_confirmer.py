@@ -36,6 +36,23 @@ def test_keeps_only_candidates_still_found_and_still_cheap_enough():
     assert first.trip == cand(1).trip  # 行程類型與日期沿用候選
 
 
+def test_kiwi_second_opinion_is_attached_only_to_kept_offers():
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    quotes = {1: Quote(7500, ("IT",), 0, "round_trip", "https://g/1"), 2: None, 3: Quote(7600, ("IT",), 0, "round_trip", "https://g/3")}
+    kiwi = {1: KiwiQuote(7300, "https://kiwi.com/u/a", True), 3: None}  # 3：Kiwi 查無結果或失敗
+    asked = []
+
+    def second(trip):
+        asked.append(trip.depart.day)
+        return kiwi[trip.depart.day]
+
+    offers = confirm_candidates([cand(1), cand(2), cand(3)], lambda t: quotes[t.depart.day], lambda: AT, second)
+    assert asked == [1, 3]  # 確認不到的行程不查 Kiwi
+    assert [(o.price, o.kiwi_price, o.kiwi_url, o.kiwi_self_transfer) for o in offers] == [
+        (7500, 7300, "https://kiwi.com/u/a", True), (7600, None, None, None)]  # 沒有 Kiwi 結果照常以 Google 保留
+
+
 def test_self_transfer_flag_reaches_the_offer_and_the_digest(make_sub):
     from execution.price_check.services.digest_composer import compose_digest
 

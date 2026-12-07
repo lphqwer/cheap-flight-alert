@@ -41,9 +41,10 @@ class ConfirmedOffer:
     ticket_type: Literal["round_trip", "two_one_way"]
     google_url: str  # 來回票的行程連結；兩張單程時為去程
     confirmed_at: datetime  # 含時區
-    kiwi_price: int | None = None
+    kiwi_price: int | None = None  # 第二意見；Kiwi 查無結果或查詢失敗時三個 kiwi_ 欄位皆為 None
     kiwi_url: str | None = None
-    self_transfer: bool = False
+    self_transfer: bool = False  # Google 的票為自行轉機
+    kiwi_self_transfer: bool | None = None  # Kiwi 的票為自行轉機（confirmed_offers.kiwi_self_transfer）
     google_return_url: str | None = None  # 兩張單程時的回程連結
 
     @property
