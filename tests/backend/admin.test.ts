@@ -143,6 +143,27 @@ describe("後台登入", () => {
     expect(again.headers.get("set-cookie")).toBeNull();
   });
 
+  it("session 寫入失敗時不核銷登入連結，之後仍可用同一連結登入（Review B-2）", async () => {
+    await call("POST", "/api/admin/login-link", { email: ADMIN });
+    const token = loginToken(sent[0]);
+    await env.DB.prepare("CREATE TRIGGER fail_session BEFORE INSERT ON admin_sessions BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
+    try {
+      await expect(call("GET", `/api/admin/session?token=${token}`)).rejects.toThrow();
+    } finally {
+      await env.DB.prepare("DROP TRIGGER fail_session").run();
+    }
+    expect(await env.DB.prepare("SELECT used_at FROM one_time_tokens").first("used_at")).toBeNull();
+    expect((await call("GET", `/api/admin/session?token=${token}`)).status).toBe(200);
+  });
+
+  it("同一登入連結並行兌換只建立一筆 session（Review B-2）", async () => {
+    await call("POST", "/api/admin/login-link", { email: ADMIN });
+    const token = loginToken(sent[0]);
+    const results = await Promise.all([1, 2, 3].map(() => call("GET", `/api/admin/session?token=${token}`)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400, 400]);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM admin_sessions").first("n")).toBe(1);
+  });
+
   it("登入連結 15 分鐘後失效", async () => {
     await call("POST", "/api/admin/login-link", { email: ADMIN });
     now = new Date(T0.getTime() + 15 * MIN);
@@ -158,7 +179,9 @@ describe("後台登入", () => {
   it("session 7 天內有效，之後需重新登入", async () => {
     const cookie = await login();
     now = new Date(T0.getTime() + 7 * DAY - MIN);
-    expect((await call("GET", "/api/admin/settings", undefined, cookie)).status).toBe(200);
+    const ok = await call("GET", "/api/admin/settings", undefined, cookie);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store"); // 後台回應（含明文邀請碼）不留快取
     now = new Date(T0.getTime() + 7 * DAY);
     expect((await call("GET", "/api/admin/settings", undefined, cookie)).status).toBe(401);
   });

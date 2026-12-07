@@ -1,17 +1,20 @@
 // 後台：登入連結核銷、session、設定、邀請碼、訂閱者名單、目的地清單（D1）
 import type { SubscriberStatus } from "./subscriber_repository";
 
-/** 未使用且未過期的後台登入連結標為已使用；回傳是否成功（單一陳述式，同一連結並行使用只會成功一次） */
-export async function useAdminLoginToken(db: D1Database, tokenHash: string, nowIso: string): Promise<boolean> {
-  const r = await db
-    .prepare("UPDATE one_time_tokens SET used_at = ?2 WHERE token_hash = ?1 AND purpose = 'admin_login' AND used_at IS NULL AND expires_at > ?2")
-    .bind(tokenHash, nowIso)
-    .run();
-  return r.meta.changes > 0;
-}
+const VALID_LOGIN_TOKEN = "token_hash = ?1 AND purpose = 'admin_login' AND used_at IS NULL AND expires_at > ?2";
 
-export async function insertAdminSession(db: D1Database, sessionHash: string, createdAt: string, expiresAt: string): Promise<void> {
-  await db.prepare("INSERT INTO admin_sessions (session_hash, created_at, expires_at) VALUES (?, ?, ?)").bind(sessionHash, createdAt, expiresAt).run();
+/**
+ * 登入連結未使用且未過期時，建立 session 並核銷連結；回傳是否成功。
+ * 兩個陳述式在同一交易（batch）：任一失敗都不核銷；同一連結並行兌換只會成功一次。
+ */
+export async function redeemAdminLoginToken(db: D1Database, tokenHash: string, nowIso: string, sessionHash: string, expiresAt: string): Promise<boolean> {
+  const [inserted] = await db.batch([
+    db
+      .prepare(`INSERT INTO admin_sessions (session_hash, created_at, expires_at) SELECT ?3, ?2, ?4 WHERE EXISTS (SELECT 1 FROM one_time_tokens WHERE ${VALID_LOGIN_TOKEN})`)
+      .bind(tokenHash, nowIso, sessionHash, expiresAt),
+    db.prepare(`UPDATE one_time_tokens SET used_at = ?2 WHERE ${VALID_LOGIN_TOKEN}`).bind(tokenHash, nowIso),
+  ]);
+  return inserted.meta.changes > 0;
 }
 
 export async function isValidAdminSession(db: D1Database, sessionHash: string, nowIso: string): Promise<boolean> {

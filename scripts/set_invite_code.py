@@ -1,5 +1,5 @@
 """管理者設定邀請碼：D1 settings 同時寫入雜湊（訂閱驗證用）與明文（只供登入後的後台顯示與複製）。
-與後台「更換邀請碼」寫入相同的兩個欄位；明文不寫進檔案或 Log。
+與後台「更換邀請碼」寫入相同的兩個欄位；明文不寫進 Log 與程序參數，只經執行期間的 0600 暫存 SQL 檔交給 Wrangler，結束即刪除。
 
 雜湊（Worker 驗證時必須相同，見 AGENTS.md「邀請碼雜湊」）：
   hex( HMAC-SHA256( key = TOKEN_PEPPER 的 UTF-8, message = 去除前後空白後的邀請碼 UTF-8 ) )，小寫 64 字元
@@ -17,6 +17,7 @@ import hmac
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DB_NAME = "cheap-flight-alert"
@@ -51,8 +52,7 @@ def main() -> int:
         print("兩次輸入的邀請碼不同", file=sys.stderr)
         return 1
 
-    sql = update_sql(code, pepper)
-    cmd = ["npx", "wrangler", "d1", "execute", DB_NAME, "--command", sql]
+    cmd = ["npx", "wrangler", "d1", "execute", DB_NAME]
     if args.local:
         data_root = os.environ.get("PROJECT_DATA_ROOT")
         if not data_root:
@@ -61,7 +61,14 @@ def main() -> int:
         cmd += ["--local", "--persist-to", str(Path(data_root) / "databases")]
     else:
         cmd += ["--remote"]
-    result = subprocess.run(cmd, cwd=BACKEND_DIR)
+    # 明文不放進程序參數（其他本機帳號可讀）；改用只有本人可讀（0600）的暫存檔，執行完即刪除
+    fd, sql_file = tempfile.mkstemp(suffix=".sql")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(update_sql(code, pepper))
+        result = subprocess.run(cmd + ["--file", sql_file], cwd=BACKEND_DIR)
+    finally:
+        os.unlink(sql_file)
     if result.returncode == 0:
         print("邀請碼已寫入 settings（invite_code、invite_code_hash）")
     return result.returncode

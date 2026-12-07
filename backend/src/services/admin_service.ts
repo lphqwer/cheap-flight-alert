@@ -1,13 +1,12 @@
 // 後台：登入（email 登入連結 → 7 天 session）與管理設定的驗證
 import type { MailSender } from "../integrations/gmail_smtp_sender";
 import {
-  insertAdminSession,
   isValidAdminSession,
   listAllDestinations,
+  redeemAdminLoginToken,
   saveDestinations,
   updateAdminSettings,
   updateInviteCode,
-  useAdminLoginToken,
   type AdminDestination,
   type AdminSettings,
 } from "../repositories/admin_repository";
@@ -57,10 +56,10 @@ export async function requestLoginLink(
 
 /** 登入連結有效時核銷並建立 7 天 session，回傳 session token（只放進 cookie，資料庫存雜湊）；無效回傳 null */
 export async function createSession(db: D1Database, token: string, now: Date): Promise<string | null> {
-  if (!token || !(await useAdminLoginToken(db, await sha256Hex(token), utcIso(now)))) return null;
+  if (!token) return null;
   const session = generateToken();
-  await insertAdminSession(db, await sha256Hex(session), utcIso(now), utcIso(new Date(now.getTime() + ADMIN_SESSION_TTL_MS)));
-  return session;
+  const ok = await redeemAdminLoginToken(db, await sha256Hex(token), utcIso(now), await sha256Hex(session), utcIso(new Date(now.getTime() + ADMIN_SESSION_TTL_MS)));
+  return ok ? session : null;
 }
 
 export async function isAdmin(db: D1Database, session: string | null, now: Date): Promise<boolean> {

@@ -86,6 +86,33 @@ function Status({ msg }: { msg: { ok: boolean; text: string } | null }) {
   );
 }
 
+/** 區塊初次讀取：非 200 或網路失敗時回傳錯誤訊息供重試；401 由 api 轉回登入畫面 */
+function useLoad<T>(api: Api, path: string, onData: (body: T) => void) {
+  const [error, setError] = useState("");
+  const load = () => {
+    setError("");
+    return api<T>("GET", path)
+      .then((r) => (r.status === 200 ? onData(r.body) : setError(r.body.message ?? `讀取失敗（${r.status}）`)))
+      .catch(() => setError("網路連線失敗，請稍後再試。"));
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  return { error, load };
+}
+
+function Loading({ error, retry }: { error: string; retry: () => void }) {
+  if (!error) return <p>載入中…</p>;
+  return (
+    <div>
+      <Status msg={{ ok: false, text: error }} />
+      <button type="button" onClick={retry}>
+        重試
+      </button>
+    </div>
+  );
+}
+
 function LoginForm({ initialError }: { initialError: string }) {
   const [email, setEmail] = useState("");
   const [msg, setMsg] = useState(initialError ? { ok: false, text: initialError } : null);
@@ -122,12 +149,10 @@ function SettingsSection({ api }: SectionProps) {
   const [form, setForm] = useState<Record<keyof AdminSettings, string> | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => {
-    api<AdminSettings>("GET", "settings").then((r) => {
-      if (r.status === 200) setForm(Object.fromEntries(Object.entries(r.body).map(([k, v]) => [k, String(v)])) as Record<keyof AdminSettings, string>);
-    });
-  }, []);
-  if (!form) return <p>載入中…</p>;
+  const { error, load } = useLoad<AdminSettings>(api, "settings", (body) =>
+    setForm(Object.fromEntries(Object.entries(body).map(([k, v]) => [k, String(v)])) as Record<keyof AdminSettings, string>),
+  );
+  if (!form) return <Loading error={error} retry={load} />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -162,10 +187,8 @@ function InviteCodeSection({ api }: SectionProps) {
   const [next, setNext] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => {
-    api<{ inviteCode: string | null }>("GET", "invite-code").then((r) => r.status === 200 && setCurrent(r.body.inviteCode));
-  }, []);
-  if (current === undefined) return <p>載入中…</p>;
+  const { error, load } = useLoad<{ inviteCode: string | null }>(api, "invite-code", (body) => setCurrent(body.inviteCode));
+  if (current === undefined) return <Loading error={error} retry={load} />;
 
   async function copy() {
     try {
@@ -220,12 +243,8 @@ function SubscribersSection({ api }: SectionProps) {
   const [data, setData] = useState<{ activeCount: number; limit: number; subscribers: AdminSubscriber[] } | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = () =>
-    api<{ activeCount: number; limit: number; subscribers: AdminSubscriber[] }>("GET", "subscribers").then((r) => r.status === 200 && setData(r.body));
-  useEffect(() => {
-    load();
-  }, []);
-  if (!data) return <p>載入中…</p>;
+  const { error, load } = useLoad<{ activeCount: number; limit: number; subscribers: AdminSubscriber[] }>(api, "subscribers", setData);
+  if (!data) return <Loading error={error} retry={load} />;
 
   async function disable(s: AdminSubscriber) {
     if (!confirm(`停用 ${s.email}？停用後不再收到通知，也不能用這個 email 重新訂閱。`)) return;
@@ -270,10 +289,8 @@ function DestinationsSection({ api }: SectionProps) {
   const [add, setAdd] = useState(EMPTY_CITY);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => {
-    api<{ destinations: AdminDestination[] }>("GET", "destinations").then((r) => r.status === 200 && setList(r.body.destinations));
-  }, []);
-  if (!list) return <p>載入中…</p>;
+  const { error, load } = useLoad<{ destinations: AdminDestination[] }>(api, "destinations", (body) => setList(body.destinations));
+  if (!list) return <Loading error={error} retry={load} />;
 
   const update = (i: number, patch: Partial<AdminDestination>) => setList(list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const countries = [...new Map(list.map((d) => [d.countryCode, d])).values()];

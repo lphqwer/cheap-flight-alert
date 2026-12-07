@@ -29,13 +29,16 @@ function sessionCookie(request: Request): string | null {
   return null;
 }
 
-/** 未登入或 session 過期 → 401 */
+/** 未登入或 session 過期 → 401；回應（含明文邀請碼、訂閱者 email）一律不留快取 */
 const requireAdmin =
   (handler: Handler): Handler =>
-  async (request, env, deps) =>
-    (await isAdmin(env.DB, sessionCookie(request), deps.now()))
-      ? handler(request, env, deps)
+  async (request, env, deps) => {
+    const res = (await isAdmin(env.DB, sessionCookie(request), deps.now()))
+      ? await handler(request, env, deps)
       : Response.json({ error: "unauthorized", message: "請先登入" }, { status: 401 });
+    res.headers.set("cache-control", "no-store");
+    return res;
+  };
 
 const savedResponse = <T>(r: Saved<T>, body: (v: T) => unknown) =>
   r.ok ? Response.json(body(r.value)) : Response.json({ error: "validation", message: r.message }, { status: 400 });
@@ -60,7 +63,7 @@ export async function getSession(request: Request, env: Env, deps: Deps): Promis
   const session = await createSession(env.DB, token, deps.now());
   if (!session) return Response.json({ error: "invalid_token", message: "登入連結無效或已過期，請重新索取。" }, { status: 400 });
   const cookie = `${COOKIE}=${session}; Path=/api/admin; Max-Age=${ADMIN_SESSION_TTL_MS / 1000}; HttpOnly; Secure; SameSite=Strict`;
-  return Response.json({ ok: true }, { headers: { "set-cookie": cookie } });
+  return Response.json({ ok: true }, { headers: { "set-cookie": cookie, "cache-control": "no-store" } });
 }
 
 export const getSettings = requireAdmin(async (_request, env) => Response.json(await getAdminSettings(env.DB)));
