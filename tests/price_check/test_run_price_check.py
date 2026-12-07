@@ -91,6 +91,14 @@ def test_dry_run_scans_only_subscribed_legs_and_writes_confirmed_offers_to_outbo
         {"scan_date": "2026-12-07", "prices_json": latest[0]["prices_json"]}]
 
 
+def test_evening_scans_only_the_next_three_months(db, tmp_path):
+    client = FakeClient(QUOTES)
+    files = run_dry(db, client, "evening", NOW + timedelta(hours=10), tmp_path / "outbox", SITE, clock=lambda: CONFIRMED,
+                    log=lambda _: None)
+    assert {(q[4], q[5]) for q in client.queries if q[0] == "scan"} == {(date(2026, 12, 7), date(2027, 3, 7))}
+    assert len(files) == 1  # 3 個月內的特價照常找到
+
+
 def test_second_round_same_day_updates_latest_but_keeps_first_daily(db, tmp_path):
     run_dry(db, FakeClient(QUOTES), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
     evening = NOW + timedelta(hours=10)  # 台灣 19:17，同一天
@@ -189,9 +197,10 @@ def test_rejects_unknown_slot():
         parse_args(["--slot", "noon"])
 
 
-def test_real_run_is_not_available_yet(capsys):
-    assert main(["--slot", "morning"]) == 2  # 寄信與寫正式 D1 屬 Ticket 06
-    assert "Ticket 06" in capsys.readouterr().err
+def test_real_run_requires_secrets(monkeypatch, capsys):
+    monkeypatch.delenv("CF_API_TOKEN", raising=False)
+    assert main(["--slot", "morning"]) == 2  # 缺機密時不連 D1、不寄信
+    assert "CF_API_TOKEN" in capsys.readouterr().err
 
 
 def test_dry_run_requires_project_data_root(monkeypatch, capsys):

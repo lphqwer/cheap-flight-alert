@@ -1,0 +1,49 @@
+# 正式查價：台灣時間 09:17（morning）、19:17（evening），30 分鐘後各重試一次。
+# 「該時段已成功則重試直接結束」由程式判斷（runs 表；execution/price_check/services/run_health_monitor.py）。
+# 機密由管理者設定為 GitHub Secrets（scripts/smoke/README.md 第 11 步）。
+name: price-check
+
+on:
+  schedule:
+    - cron: "17 1 * * *"   # morning 主排程（UTC 01:17）
+    - cron: "47 1 * * *"   # morning 重試
+    - cron: "17 11 * * *"  # evening 主排程（UTC 11:17）
+    - cron: "47 11 * * *"  # evening 重試
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "查價時段"
+        type: choice
+        options: [morning, evening]
+        required: true
+
+permissions:
+  contents: read
+
+# 排程延遲時，重試會排在主排程之後執行（不並行、不取消），開始後看到已成功就直接結束
+concurrency:
+  group: price-check
+  cancel-in-progress: false
+
+jobs:
+  price-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+      SITE_BASE_URL: ${{ secrets.SITE_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: 查價
+        env:
+          SLOT: ${{ inputs.slot || ((github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *') && 'morning' || 'evening') }}
+        run: uv run python -m execution.price_check.run_price_check --slot "$SLOT"
