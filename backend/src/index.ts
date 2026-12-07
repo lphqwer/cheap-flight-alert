@@ -1,3 +1,4 @@
+import { deleteManage, getManage, putManage } from "./api/manage_api";
 import { getConfirm, getOptions, postSubscription } from "./api/public_api";
 import { consoleMailSender, gmailSmtpSender, type MailSender } from "./integrations/gmail_smtp_sender";
 
@@ -24,6 +25,9 @@ const routes: Record<string, Handler> = {
   "GET /api/public/options": getOptions,
   "POST /api/subscriptions": postSubscription,
   "GET /api/subscriptions/confirm": getConfirm,
+  "GET /api/manage": getManage,
+  "PUT /api/manage": putManage,
+  "DELETE /api/manage": deleteManage,
 };
 
 export async function handleRequest(request: Request, env: Env, deps: Deps): Promise<Response> {

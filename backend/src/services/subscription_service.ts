@@ -1,7 +1,7 @@
 // 訂閱與確認
 import { taiwanDate, validateSubscription, type FieldError, type ValidationContext } from "../../../shared/subscription_validation";
 import type { MailSender, OutgoingMail } from "../integrations/gmail_smtp_sender";
-import { getSettings, listEnabledDestinations, listOrigins } from "../repositories/settings_repository";
+import { getSettings, listEnabledDestinations, listOrigins, type SettingsRow } from "../repositories/settings_repository";
 import { activateIfQuotaAvailable, findSubscriberByEmail, findSubscriberById, savePendingSubscriber } from "../repositories/subscriber_repository";
 import { findUsableOneTimeToken, insertManageToken, insertOneTimeToken, useConfirmTokens } from "../repositories/token_repository";
 import { inviteCodeMatches } from "./invite_code_service";
@@ -31,14 +31,8 @@ export async function getPublicOptions(db: D1Database, now: Date) {
   };
 }
 
-export type SubscribeResult =
-  | { kind: "accepted" } // 新訂閱、已訂閱、頻率限制、停用者都回這個，不透露 email 是否存在
-  | { kind: "invalid"; errors: FieldError[] }
-  | { kind: "invalid_invite_code" }
-  | { kind: "quota_full" };
-
-export async function subscribe(deps: SubscriptionDeps, input: unknown): Promise<SubscribeResult> {
-  const { db, now } = deps;
+/** 訂閱與管理頁修改共用的驗證依據：台灣今天、settings 的門檻範圍、啟用的目的地與出發地 */
+export async function loadValidationContext(db: D1Database, now: Date): Promise<{ settings: SettingsRow; ctx: ValidationContext }> {
   const [settings, destinations, origins] = await Promise.all([getSettings(db), listEnabledDestinations(db), listOrigins(db)]);
   const ctx: ValidationContext = {
     today: taiwanDate(now),
@@ -47,6 +41,18 @@ export async function subscribe(deps: SubscriptionDeps, input: unknown): Promise
     destinations,
     originIds: origins.map((o) => o.id),
   };
+  return { settings, ctx };
+}
+
+export type SubscribeResult =
+  | { kind: "accepted" } // 新訂閱、已訂閱、頻率限制、停用者都回這個，不透露 email 是否存在
+  | { kind: "invalid"; errors: FieldError[] }
+  | { kind: "invalid_invite_code" }
+  | { kind: "quota_full" };
+
+export async function subscribe(deps: SubscriptionDeps, input: unknown): Promise<SubscribeResult> {
+  const { db, now } = deps;
+  const { settings, ctx } = await loadValidationContext(db, now);
   const v = validateSubscription(input, ctx);
   if (!v.ok) return { kind: "invalid", errors: v.errors };
   if (!(await inviteCodeMatches(settings.invite_code_hash, deps.pepper, v.value.inviteCode))) return { kind: "invalid_invite_code" };

@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import ConfirmPage from "./pages/ConfirmPage";
+import ManagePage from "./pages/ManagePage";
 import SubscribePage from "./pages/SubscribePage";
 import "./styles/global.css";
 
@@ -18,7 +19,7 @@ function App() {
   const path = location.pathname;
   if (path === "/") return <SubscribePage />;
   if (path === "/confirm") return <ConfirmPage />;
-  if (path === "/manage") return <Placeholder title="管理訂閱" />;
+  if (path === "/manage") return <ManagePage />;
   if (path === "/admin" || path.startsWith("/admin/")) return <Placeholder title="後台" />;
   return <Placeholder title="找不到頁面" />;
 }

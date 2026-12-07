@@ -36,3 +36,8 @@ export async function useConfirmTokens(db: D1Database, subscriberId: number, now
 export async function insertManageToken(db: D1Database, tokenHash: string, subscriberId: number, nowIso: string): Promise<void> {
   await db.prepare("INSERT INTO manage_tokens (token_hash, subscriber_id, created_at) VALUES (?, ?, ?)").bind(tokenHash, subscriberId, nowIso).run();
 }
+
+/** 管理連結驗證：找不到即無效 */
+export async function findManageTokenSubscriberId(db: D1Database, tokenHash: string): Promise<number | null> {
+  return db.prepare("SELECT subscriber_id FROM manage_tokens WHERE token_hash = ?").bind(tokenHash).first<number>("subscriber_id");
+}
