@@ -80,7 +80,7 @@
 - 登入：輸入 email → 只有與 `ADMIN_EMAIL` 相同時才寄登入連結（回應一律相同）→ 連結 15 分鐘有效、只能用一次 → 建立 7 天 session（HttpOnly、Secure、SameSite=Strict cookie）。
 - 功能：
   1. 調整預設門檻、允許範圍、名額上限。
-  2. 更換邀請碼（不影響已訂閱者）。
+  2. 顯示目前邀請碼並可一鍵複製；更換邀請碼（不影響已訂閱者）。
   3. 訂閱者名單（顯示目前人數／上限）、停用訂閱者。
   4. 查價狀態：最後一次成功時間、各時段結果。
   5. 編輯國家與城市清單（含啟用狀態）。
@@ -93,7 +93,7 @@
 
 | 資料表 | 寫入者 | 說明 |
 |---|---|---|
-| `settings` | Worker（後台） | 預設門檻、允許範圍、名額上限、邀請碼雜湊；規則數值只存這一處 |
+| `settings` | Worker（後台） | 預設門檻、允許範圍、名額上限、邀請碼雜湊（訂閱時驗證用）與邀請碼明文（只供登入後的後台顯示與複製）；規則數值只存這一處 |
 | `origins` | migrations | 台北（TPE,TSA）、台中（RMQ）、高雄（KHH） |
 | `destinations` | migrations 種子；Worker（後台） | 國家、城市、機場代碼、啟用、排序 |
 | `subscribers` | Worker | email、狀態（pending／active／disabled／unsubscribed）、管理 token 雜湊、門檻、上限、轉機類別、天數範圍、隨時都行 |
@@ -143,7 +143,7 @@
 |---|---|
 | `POST /api/admin/login-link`、`GET /api/admin/session?token=` | 登入 |
 | `GET/PUT /api/admin/settings` | 門檻預設與範圍、名額上限 |
-| `PUT /api/admin/invite-code` | 更換邀請碼 |
+| `GET/PUT /api/admin/invite-code` | 讀取目前邀請碼（供複製）、更換邀請碼 |
 | `GET /api/admin/subscribers`、`POST /api/admin/subscribers/{id}/disable` | 名單、停用 |
 | `GET /api/admin/runs` | 查價狀態 |
 | `GET/PUT /api/admin/destinations` | 國家與城市清單 |
@@ -236,3 +236,4 @@
 - 第一張實作工作必須先完成「實測後定案項目」的驗證，並依結果套用已核准備援。
 - 註冊 Gmail 小號、GitHub、Cloudflare 帳號，以及貼上所有機密設定，由管理者本人完成。
 - 相關 ADR：0001（平台）、0002（資料來源）、0003（單程價格表組合）。
+- 核准後變更（2026-12-04，管理者要求）：邀請碼由 Coordinator 以隨機字串設定，後台需顯示目前邀請碼並可一鍵複製。因此 `settings` 除雜湊外另存一份明文，只能經後台 session 讀取；訂閱時仍以雜湊驗證。取捨：資料庫外洩時邀請碼也會外洩，邀請碼只控制誰能訂閱、不保護個人資料，且可隨時在後台更換。
