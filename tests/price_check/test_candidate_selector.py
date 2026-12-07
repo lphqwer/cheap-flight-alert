@@ -50,15 +50,38 @@ def test_trip_outside_every_watchers_day_range_is_not_a_candidate(make_sub, dest
     assert select_candidates(trips, {typical_key(trips[0]): 10000}, subs, destinations) == []
 
 
-def test_sorted_by_discount_and_capped_at_100(make_sub, destinations):
+def test_sorted_by_discount_and_capped_at_15(make_sub, destinations):
+    # 2026-12-07 核准：每輪最多 15 個候選
     tts = [TripType("TPE,TSA", f"城市{i}", "TPE,TSA", "nonstop") for i in range(150)]
     trips = [trip(1, 5000 + i * 10, tt) for i, tt in enumerate(tts)]
     typical = {typical_key(t): 10000 for t in trips}
     sub = make_sub(cities=tuple(tt.city for tt in tts), threshold_pct=10)
     dests = [Destination("X", tt.city, "XXX") for tt in tts]
     cands = select_candidates(trips, typical, [sub], dests)
-    assert len(cands) == 100
-    assert [c.trip.price for c in cands] == [5000 + i * 10 for i in range(100)]
+    assert [c.trip.price for c in cands] == [5000 + i * 10 for i in range(15)]
+
+
+def test_at_most_5_per_city_and_the_rest_goes_to_other_cities(make_sub):
+    # 2026-12-07 核准：同一目的地城市最多 5 個（出發地、回程地、日期不同都算同一城市），名額讓給其他城市
+    tyo = [TripType(o, "TYO", r, "nonstop") for o, r in [("TPE,TSA", "TPE,TSA"), ("KHH", "KHH"), ("TPE,TSA", "KHH")]]
+    tokyo = [trip(d, 5000 + d, tyo[d % 3]) for d in range(1, 13)]  # 12 個，便宜 % 全部最高
+    bkk = [trip(d, 6000 + d, TripType("TPE,TSA", "BKK", "TPE,TSA", "nonstop")) for d in range(1, 5)]  # 4 個
+    par = [trip(d, 7000 + d, TripType("TPE,TSA", "PAR", "TPE,TSA", "nonstop")) for d in range(1, 4)]  # 3 個
+    trips = tokyo + bkk + par
+    typical = {typical_key(t): 10000 for t in trips}
+    sub = make_sub(origins=("TPE,TSA", "KHH"), cities=("TYO", "BKK", "PAR"), threshold_pct=10)
+    dests = [Destination("X", c, "XXX") for c in ("TYO", "BKK", "PAR")]
+    cands = select_candidates(trips, typical, [sub], dests)
+    assert [c.trip.price for c in cands] == [5001, 5002, 5003, 5004, 5005, 6001, 6002, 6003, 6004, 7001, 7002, 7003]
+
+
+def test_city_cap_still_fills_up_to_15_from_other_cities(make_sub):
+    cities = [f"C{i}" for i in range(4)]
+    trips = [trip(d, 5000 + i * 100 + d, TripType("TPE,TSA", c, "TPE,TSA", "nonstop")) for i, c in enumerate(cities) for d in range(1, 9)]
+    typical = {typical_key(t): 10000 for t in trips}
+    sub = make_sub(cities=tuple(cities), threshold_pct=10)
+    cands = select_candidates(trips, typical, [sub], [Destination("X", c, "XXX") for c in cities])
+    assert len(cands) == 15 and [sum(c.trip.trip_type.city == x for c in cands) for x in cities] == [5, 5, 5, 0]
 
 
 def test_exactly_meeting_threshold_is_selected_B1(make_sub, destinations):

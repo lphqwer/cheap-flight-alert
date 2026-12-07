@@ -248,7 +248,8 @@ def test_quote_failures_are_logged_once_per_run_to_run_events(db):
             self.queries.append(("quote", *args))
             raise RuntimeError("429 Too Many Requests for friend@example.com token=leaked")
 
-    assert real(db, FakeSender(), client=Flaky({})) == 0
+    # 2026-12-07 核准：全部候選確認都因錯誤失敗（未提供 Kiwi＝無法接手）時本輪 failed，不靜默判成功
+    assert real(db, FakeSender(), client=Flaky({})) == 1
     warn = [e for e in events(db) if e["event"] == "quote_failed"]
     assert len(warn) == 1  # 3 個候選全失敗也只寫一筆
     w = warn[0]
@@ -268,3 +269,204 @@ def test_workflow_schedules_main_and_retry_runs_in_utc():
     assert re.search(r"^concurrency:\n  group: price-check\n  queue: max\b", text, re.MULTILINE)
     assert "cancel-in-progress: true" not in text
     assert "--slot \"$SLOT\"" in text and "--dry-run" not in text
+
+
+# --- Kiwi（Ticket 07）：runs.source 與 confirmed_offers 的 kiwi_ 欄位 ---
+
+class KiwiScanner(FakeClient):
+    """Kiwi 備援掃描：以 FakeClient 的價格表當 Kiwi 結果；第二意見查無結果。"""
+
+    def quote(self, *args):
+        return None
+
+
+def _run_and_calendar_sources(db):
+    run = db.query("SELECT status, source FROM runs ORDER BY id DESC LIMIT 1")[0]
+    latest = {r["source"] for r in db.query("SELECT source FROM leg_calendars_latest")}
+    return run["status"], run["source"], latest
+
+
+def test_runs_source_is_google_normally_and_kiwi_after_fallback_matching_the_calendars(db):
+    send = FakeSender()
+    assert real(db, send, kiwi=KiwiScanner({})) == 0
+    assert _run_and_calendar_sources(db) == ("success", "google", {"google"})
+
+    evening = NOW + timedelta(hours=10)
+    assert real(db, send, "evening", evening, BlockedClient({}), kiwi=KiwiScanner({})) == 0  # Google 掃描被擋
+    assert _run_and_calendar_sources(db) == ("success", "kiwi", {"kiwi"})
+    fallback = [e for e in events(db) if e["event"] == "scan_fallback_kiwi"]
+    assert [(e["level"], e["source"], e["error_code"]) for e in fallback] == [("WARNING", "google", "RuntimeError")]
+    assert "friend@" not in fallback[0]["message"] and "secret-app-pw" not in fallback[0]["message"]
+    assert json.loads(db.query("SELECT stats_json FROM runs ORDER BY id DESC LIMIT 1")[0]["stats_json"])["source"] == "kiwi"
+
+
+def test_kiwi_fallback_scans_only_three_months_even_in_the_morning(db):
+    # 2026-12-07 核准（B-3）：Kiwi 備援一律只掃 3 個月；Google 範圍不變（morning 12 個月）
+    google, kiwi = BlockedClient({}), KiwiScanner({})
+    assert real(db, FakeSender(), client=google, kiwi=kiwi) == 0
+    assert {q[4:6] for q in google.queries if q[0] == "scan"} == {(date(2026, 12, 7), date(2027, 12, 7))}
+    assert {q[4:6] for q in kiwi.queries if q[0] == "scan"} == {(date(2026, 12, 7), date(2027, 3, 7))}
+    assert json.loads(db.query("SELECT stats_json FROM runs")[0]["stats_json"])["scan_months"] == 3
+    google_ok = FakeClient(QUOTES)
+    assert real(db, FakeSender(), "morning", NOW + timedelta(days=1), google_ok, kiwi=KiwiScanner({})) == 0
+    assert json.loads(db.query("SELECT stats_json FROM runs ORDER BY id DESC LIMIT 1")[0]["stats_json"])["scan_months"] == 12
+
+
+def test_runs_source_is_kiwi_when_the_kiwi_fallback_also_fails(db):
+    assert real(db, FakeSender(), client=BlockedClient({}), kiwi=BlockedClient({})) == 1
+    assert _run_and_calendar_sources(db) == ("failed", "kiwi", set())
+    assert [e["source"] for e in events(db) if e["event"] == "run_failed"] == ["kiwi"]
+
+
+def test_runs_source_stays_kiwi_when_saving_kiwi_calendars_fails(db):
+    # Review B-5：已改由 Kiwi 掃描、寫價格表途中 D1 失敗時，runs.source 仍記 kiwi，錯誤事件來源保留 d1
+    fault = FailOnce(db, "INSERT OR IGNORE INTO leg_calendars_daily")
+    assert real(fault, FakeSender(), client=BlockedClient({}), kiwi=KiwiScanner({})) == 1
+    assert _run_and_calendar_sources(db) == ("failed", "kiwi", {"kiwi"})
+    assert [(e["source"], e["error_code"]) for e in events(db) if e["event"] == "run_failed"] == [("d1", "D1Error")]
+
+
+THREE = {date(2027, 1, 10): Quote(7500, ("IT",), 0, "round_trip", "https://g/10"),
+         date(2027, 1, 15): Quote(7600, ("IT",), 0, "round_trip", "https://g/15", self_transfer=True),  # Google 的票自行轉機
+         date(2027, 1, 20): Quote(7700, ("IT",), 0, "round_trip", "https://g/20")}
+
+
+class KiwiByDate:
+    def __init__(self, answers):
+        self.answers = answers
+
+    def quote(self, origin, dest, return_to, depart, back, stops):
+        answer = self.answers[depart]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _kiwi_columns(db):
+    return [(r["depart_date"], r["kiwi_price_twd"], r["kiwi_url"], r["kiwi_self_transfer"])
+            for r in db.query("SELECT depart_date, kiwi_price_twd, kiwi_url, kiwi_self_transfer FROM confirmed_offers ORDER BY depart_date")]
+
+
+def test_confirmed_offers_store_kiwi_price_link_and_self_transfer_as_1_0(db):
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    send = FakeSender()
+    kiwi = KiwiByDate({date(2027, 1, 10): KiwiQuote(7300, "https://kiwi.com/u/a", True),
+                       date(2027, 1, 15): KiwiQuote(7400, "https://kiwi.com/u/b", False),
+                       date(2027, 1, 20): None})
+    assert real(db, send, client=FakeClient(THREE), kiwi=kiwi) == 0
+    assert _kiwi_columns(db) == [("2027-01-10", 7300, "https://kiwi.com/u/a", 1),
+                                 ("2027-01-15", 7400, "https://kiwi.com/u/b", 0),  # 不是 Google 的 self_transfer
+                                 ("2027-01-20", None, None, None)]  # Kiwi 查無結果＝NULL
+    text = send.sent[0]["text"]
+    assert "Kiwi：NT$7,300　https://kiwi.com/u/a" in text and "Kiwi：NT$7,400　https://kiwi.com/u/b" in text
+
+
+def test_kiwi_failures_store_null_still_send_google_and_log_once(db):
+    send = FakeSender()
+    kiwi = KiwiByDate({date(2027, 1, 10): None,
+                       date(2027, 1, 15): ConnectionError("mcp.kiwi.com unreachable for friend@example.com"),
+                       date(2027, 1, 20): ConnectionError("mcp.kiwi.com unreachable")})
+    assert real(db, send, client=FakeClient(THREE), kiwi=kiwi) == 0
+    assert [c[1:] for c in _kiwi_columns(db)] == [(None, None, None)] * 3
+    text = send.sent[0]["text"]
+    assert all(f"https://g/{d}" in text for d in (10, 15, 20)) and "Kiwi：" not in text  # 照常以 Google 結果寄出
+    warn = [e for e in events(db) if e["event"] == "kiwi_second_opinion_failed"]
+    assert len(warn) == 1  # 每輪彙總一筆
+    assert (warn[0]["level"], warn[0]["source"], warn[0]["error_code"]) == ("WARNING", "kiwi", "ConnectionError")
+    assert "Kiwi 第二意見失敗 2/3 個行程" in warn[0]["message"] and "friend@" not in warn[0]["message"]
+    assert json.loads(db.query("SELECT stats_json FROM runs")[0]["stats_json"])["kiwi_failed"] == 2
+
+
+# --- 2026-12-07 核准：Google 報價因錯誤失敗時由 Kiwi 接手即時確認 ---
+
+class QuoteBlocked(FakeClient):
+    def quote(self, *args):
+        self.queries.append(("quote", *args))
+        raise RuntimeError("SearchParseError: no ds:1 payload")
+
+
+class ScanAndQuoteBlocked(QuoteBlocked):
+    def scan(self, *args):
+        raise RuntimeError("SearchParseError: Priced 0 of 14 dates")
+
+
+class KiwiFull(FakeClient):
+    """Kiwi：掃描用 FakeClient 的價格表（特價 01-10、01-15、01-20）；報價依去程日期回傳，可為例外。"""
+
+    def __init__(self, answers):
+        super().__init__({})
+        self.answers = answers
+
+    def quote(self, origin, dest, return_to, depart, back, stops):
+        self.queries.append(("quote", origin, dest, return_to, depart, back, stops))
+        answer = self.answers.get(depart)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _kiwi_quote(price, url="https://kiwi.com/u/k10"):
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    return KiwiQuote(price, url, False, ("TR",), 0)
+
+
+def test_google_scan_and_quote_both_blocked_still_sends_a_kiwi_confirmed_digest(db):
+    # 兩位 Reviewer 指定的複驗案例
+    send = FakeSender()
+    kiwi = KiwiFull({date(2027, 1, 10): _kiwi_quote(7300)})  # 01-15、01-20：Kiwi 查無
+    assert real(db, send, client=ScanAndQuoteBlocked({}), kiwi=kiwi) == 0
+
+    assert _run_and_calendar_sources(db) == ("success", "kiwi", {"kiwi"})
+    assert len(send.sent) == 1
+    text = send.sent[0]["text"]
+    assert "確認來源：Kiwi（Google Flights 本輪無法查詢，價格為 Kiwi 報價）" in text and "NT$7,300" in text
+    assert "Kiwi 訂票：https://kiwi.com/u/k10" in text and "Google Flights：" not in text and "Kiwi：NT$" not in text
+    assert db.query("SELECT itinerary_key, price_twd, airlines, ticket_type, google_url, kiwi_price_twd, kiwi_url, kiwi_self_transfer"
+                    " FROM confirmed_offers") == [
+        {"itinerary_key": KEY_0110, "price_twd": 7300, "airlines": "TR", "ticket_type": "round_trip", "google_url": None,
+         "kiwi_price_twd": 7300, "kiwi_url": "https://kiwi.com/u/k10", "kiwi_self_transfer": 0}]
+    warn = [e for e in events(db) if e["event"] == "quote_failed"]
+    assert len(warn) == 1 and "Google 即時確認失敗 3/3 個候選，其中 1 個改由 Kiwi 確認保留" in warn[0]["message"]
+    stats = json.loads(db.query("SELECT stats_json FROM runs")[0]["stats_json"])
+    assert (stats["quote_failed"], stats["kiwi_confirmed"], stats["kiwi_confirm_failed"]) == (3, 1, 0)
+
+
+def test_only_google_quote_blocked_is_confirmed_by_kiwi(db):
+    send = FakeSender()
+    assert real(db, send, client=QuoteBlocked({}), kiwi=KiwiFull({date(2027, 1, 10): _kiwi_quote(7300)})) == 0
+    assert _run_and_calendar_sources(db) == ("success", "google", {"google"})  # 掃描來源仍是 Google
+    assert "確認來源：Kiwi" in send.sent[0]["text"]
+    assert [r["google_url"] for r in db.query("SELECT google_url FROM confirmed_offers")] == [None]
+
+
+def test_kiwi_quote_above_the_threshold_is_not_sent(db):
+    send = FakeSender()
+    kiwi = KiwiFull({date(2027, 1, 10): _kiwi_quote(9000)})  # 只便宜 10%
+    assert real(db, send, client=QuoteBlocked({}), kiwi=kiwi) == 0  # Kiwi 正常查完（價格不符／查無），不算全部錯誤
+    assert send.sent == [] and db.query("SELECT * FROM confirmed_offers") == []
+
+
+def test_open_jaw_candidates_are_not_confirmed_by_kiwi(db):
+    db.query("INSERT INTO subscriber_origins (subscriber_id, origin_id) VALUES (1, 'kaohsiung')")
+    send = FakeSender()
+    google, kiwi = QuoteBlocked({}), KiwiFull({d: _kiwi_quote(7000, f"https://kiwi.com/u/{d.day}") for d in
+                                               (date(2027, 1, 10), date(2027, 1, 15), date(2027, 1, 20))})
+    assert real(db, send, client=google, kiwi=kiwi) == 0
+
+    assert any(q[1] != q[3] for q in google.queries if q[0] == "quote")  # 有開口候選
+    assert all(q[1] == q[3] for q in kiwi.queries if q[0] == "quote")  # Kiwi 只接手去回同地
+    keys = [r["itinerary_key"].split("|") for r in db.query("SELECT itinerary_key FROM confirmed_offers")]
+    assert keys and all(k[0] == k[2] for k in keys)
+
+
+def test_round_fails_when_every_confirmation_errors_on_google_and_kiwi(db):
+    send = FakeSender()
+    kiwi = KiwiFull({d: ConnectionError("kiwi down") for d in (date(2027, 1, 10), date(2027, 1, 15), date(2027, 1, 20))})
+    assert real(db, send, client=QuoteBlocked({}), kiwi=kiwi) == 1
+    run = db.query("SELECT status, stats_json FROM runs")[0]
+    assert run["status"] == "failed" and json.loads(run["stats_json"])["kiwi_confirm_failed"] == 3
+    failed = [e for e in events(db) if e["event"] == "run_failed"]
+    assert [(e["source"], e["error_code"]) for e in failed] == [("google", "confirm_unavailable")]
+    assert send.sent == []

@@ -1,0 +1,29 @@
+{
+ "arguments": {
+  "flyFrom": "KHH",
+  "flyTo": "PRG",
+  "departureDate": "10/03/2027",
+  "returnDate": "20/03/2027",
+  "max_sector_stopovers": 1,
+  "allow_self_transfer": false,
+  "currency": "TWD",
+  "locale": "en",
+  "adults": 1,
+  "cabinClass": "M"
+ },
+ "is_error": false,
+ "content_text": [],
+ "structured_content": {
+  "query": "KHH → PRG on 10/03/2027, returning 20/03/2027, 1 adult, economy [≤1 stops/sector; no self-transfer]",
+  "currency": "TWD",
+  "passengers": {
+   "adults": 1,
+   "children": 0,
+   "infants": 0
+  },
+  "resultsCount": 0,
+  "itineraries": [],
+  "searchTimeMs": 50,
+  "error": null
+ }
+}

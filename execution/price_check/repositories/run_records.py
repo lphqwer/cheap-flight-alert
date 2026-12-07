@@ -27,9 +27,10 @@ def record_skipped(db, slot: str, slot_date: date, attempt: int, at: str) -> int
                     " RETURNING id", [slot, slot_date.isoformat(), attempt, at, at])[0]["id"]
 
 
-def finish_run(db, run_id: int, status: str, stats: Mapping, finished_at: str) -> None:
-    db.query("UPDATE runs SET status = ?, stats_json = ?, finished_at = ? WHERE id = ?",
-             [status, json.dumps(stats, ensure_ascii=False, separators=(",", ":")), finished_at, run_id])
+def finish_run(db, run_id: int, status: str, stats: Mapping, finished_at: str, source: str | None = None) -> None:
+    """``source``：本輪實際資料來源（google／kiwi）；None 時保留 ``start_run`` 寫入的值。"""
+    db.query("UPDATE runs SET status = ?, stats_json = ?, finished_at = ?, source = COALESCE(?, source) WHERE id = ?",
+             [status, json.dumps(stats, ensure_ascii=False, separators=(",", ":")), finished_at, source, run_id])
 
 
 def save_offers(db, run_id: int, offers: Iterable, origin_ids: Mapping[str, str], destination_ids: Mapping[str, int]) -> dict[str, int]:
@@ -44,7 +45,7 @@ def save_offers(db, run_id: int, offers: Iterable, origin_ids: Mapping[str, str]
             [run_id, o.trip.key, origin_ids[t.origin], destination_ids[t.city], origin_ids[t.return_origin],
              o.trip.depart.isoformat(), o.trip.return_date.isoformat(), t.stops, o.price, round(o.typical_price),
              float(o.discount_pct), ",".join(o.airlines), o.ticket_type, o.google_url, o.kiwi_price, o.kiwi_url,
-             None if o.kiwi_price is None else int(o.self_transfer),
+             None if o.kiwi_self_transfer is None else int(o.kiwi_self_transfer),  # Kiwi 的票（不是 Google 的 self_transfer）
              o.confirmed_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")],
         )[0]["id"]
     return ids

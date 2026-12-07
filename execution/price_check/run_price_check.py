@@ -6,8 +6,11 @@
   需要環境變數 ``REAL_RUN_ENV``。
 - ``--dry-run``：以本機 D1（``$PROJECT_DATA_ROOT/databases``）跑完整一輪，彙整信寫成檔案到
   ``$PROJECT_DATA_ROOT/temporary/outbox/``，不寄信、不連正式 D1、不寫 manage_tokens／runs。
-- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）。
-Kiwi 第二意見與備援掃描屬 Ticket 07（``runs.source`` 目前固定 google）。
+- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）；
+  Kiwi 備援掃描不分時段只掃 ``KIWI_SCAN_MONTHS`` 個月。
+- 即時確認時 Google 報價拋錯的候選由 Kiwi 接手確認；有候選但全部都因錯誤確認不到時本輪失敗（2026-12-07 核准）。
+- Kiwi（Ticket 07）：每個確認保留的行程附 Kiwi 第二意見；Google 掃描失敗時整輪改由 Kiwi 掃描，
+  ``RoundResult.source`` 為本輪價格表實際來源（正式執行寫入 ``runs.source``）。
 執行：uv run --env-file .env python -m execution.price_check.run_price_check --slot morning [--dry-run]
 """
 
@@ -35,8 +38,10 @@ from execution.price_check.services.typical_price_calculator import typical_pric
 LOCAL_SITE = "http://localhost:8787"  # wrangler dev 預設網址；未設 SITE_BASE_URL 時信中連結指向本機
 DRY_RUN_TOKEN = "dry-run-preview"  # 不是 43 字元 token、manage_tokens 也沒有它的雜湊，連結必定無效
 EVENING_SCAN_MONTHS = 3  # 每月 Actions 用量估算超過 2,000 分鐘，套用已核准備援（architecture.md「每月 GitHub Actions 用量估算」）
+KIWI_SCAN_MONTHS = 3  # 2026-12-07 核准：Kiwi 備援掃描不分時段只掃 3 個月（整年每航段約 140 秒）
 REAL_RUN_ENV = ("CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_API_TOKEN", "GMAIL_USER", "GMAIL_APP_PASSWORD", "ADMIN_EMAIL",
                 "SITE_BASE_URL")
+CONFIRM_UNAVAILABLE = "所有候選的即時確認都因錯誤失敗（Google 報價失敗，Kiwi 也失敗或無法接手）"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -91,17 +96,17 @@ def load_notifications(db) -> list[Notification]:
 
 
 def save_calendar(db, leg: Leg, prices: dict[date, int], origin_ids: dict[str, str],
-                  cities: dict[str, dict], scan_date: date, scanned_at: str) -> None:
+                  cities: dict[str, dict], scan_date: date, scanned_at: str, source: str = "google") -> None:
     """寫入最新價格表；同一台灣日期的第一輪另存每日歷史（之後同日的輪次不覆蓋）。"""
     key = [leg.direction, origin_ids[leg.origin], cities[leg.city]["id"], leg.stops]
     prices_json = json.dumps({d.isoformat(): p for d, p in sorted(prices.items())}, separators=(",", ":"))
     db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at)"
-             " VALUES (?, ?, ?, ?, 'google', ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
+             " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
              " DO UPDATE SET source = excluded.source, prices_json = excluded.prices_json, scanned_at = excluded.scanned_at",
-             [*key, prices_json, scanned_at])
+             [*key, source, prices_json, scanned_at])
     db.query("INSERT OR IGNORE INTO leg_calendars_daily (scan_date, direction, origin_id, destination_id, stops, source,"
-             " prices_json, scanned_at) VALUES (?, ?, ?, ?, ?, 'google', ?, ?)",
-             [scan_date.isoformat(), *key, prices_json, scanned_at])
+             " prices_json, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             [scan_date.isoformat(), *key, source, prices_json, scanned_at])
 
 
 @dataclass
@@ -111,16 +116,19 @@ class RoundResult:
     destinations: list[Destination]
     cities: dict[str, dict]  # {city_code: destinations 列}
     origin_ids: dict[str, str]  # {機場群: origins.id}
-    offers: list[ConfirmedOffer]
+    offers: list[ConfirmedOffer]  # 含 kiwi_ 欄位（第二意見）
     stats: dict
+    source: str = "google"  # 本輪價格表實際來源（runs.source）：google／kiwi
 
 
 def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], datetime], log: Callable[[str], None],
-                events: RunEventLogger | None = None) -> RoundResult:
+                events: RunEventLogger | None = None, kiwi=None) -> RoundResult:
     """步驟 1–6：整理航段、掃描並儲存價格表、組合、一般價格、候選、即時確認。``client`` 介面同 ``GoogleFlightsClient``。
 
     ``events``：正式執行時傳入，外部服務的非致命失敗寫入 run_events；試跑為 None（只印出）。
-    掃描失敗的例外標上 ``source = "google"`` 後原樣拋出（來源由呼叫邊界決定，不靠底層例外的模組名）。
+    ``kiwi``：介面同 ``KiwiMcpClient``（scan、quote）。Google 掃描失敗時整輪改由 Kiwi 掃描；每個確認保留的行程查 Kiwi 第二意見。
+    省略時不查第二意見，Google 掃描失敗即整輪失敗。
+    掃描失敗的例外標上 ``source``（google，或備援時 kiwi）後原樣拋出（來源由呼叫邊界決定，不靠底層例外的模組名）。
     """
     today = now.astimezone(TAIPEI).date()
     destinations, cities = load_destinations(db)
@@ -136,16 +144,38 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需掃描航段 {len(legs)} 個（未來 {months} 個月）：")
     for leg in legs:
         log(f"  {leg.departure}→{leg.arrival} {leg.stops}")
-    end = add_months(today, months)
-    calendars = {}
-    for leg in legs:
-        ends = (leg.origin, airports(leg.city))
-        try:
-            calendars[leg] = client.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
-        except Exception as e:
-            e.source = "google"  # run_event_logger.error_source 讀取
+
+    def scan_all(scanner, source: str) -> dict:
+        calendars, end = {}, add_months(today, months)
+        for leg in legs:
+            ends = (leg.origin, airports(leg.city))
+            try:
+                calendars[leg] = scanner.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+            except Exception as e:
+                e.source = source  # run_event_logger.error_source 讀取
+                raise
+        return calendars
+
+    source = "google"
+    try:
+        calendars = scan_all(client, "google")
+    except Exception as e:
+        if kiwi is None:
             raise
-        save_calendar(db, leg, calendars[leg], origin_ids, cities, today, _iso(now))
+        message = f"Google 掃描失敗，本輪改由 Kiwi 掃描：{type(e).__name__}: {e}"
+        if events:
+            events.warning("scan_fallback_kiwi", message, "google", type(e).__name__)
+        else:
+            log(redact(message))
+        source, months = "kiwi", KIWI_SCAN_MONTHS  # 一般價格與候選只落在這 3 個月內（已接受的降級）
+    try:
+        if source == "kiwi":
+            calendars = scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
+        for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
+            save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
+    except Exception as e:
+        e.round_source = source  # 已切換來源後失敗（Kiwi 掃描或寫價格表）：runs.source 仍記實際來源；e.source 保留錯誤來源
+        raise
 
     # 3–5. 組合、一般價格、候選
     trips = compose_round_trips(subs, destinations, calendars, today)
@@ -160,20 +190,55 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
         t = trip.trip_type
         try:
             return client.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
-        except Exception as e:  # noqa: BLE001 單一候選確認失敗＝確認不到，不寄
+        except Exception as e:  # 記錄後拋出，confirm_candidates 改由 Kiwi 接手（接手不了＝確認不到）
             quote_errors.append((trip.key, e))
-            log(redact(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}"))
+            log(redact(f"即時確認失敗：{trip.key} {type(e).__name__}: {e}"))
+            raise
+
+    unconfirmable = 0  # Google 報價失敗、且 Kiwi 也失敗或無法接手（未提供 Kiwi、開口行程）的候選數
+
+    def kiwi_confirm(trip: RoundTrip):
+        nonlocal unconfirmable
+        t = trip.trip_type
+        try:
+            if kiwi is None or t.origin != t.return_origin:  # search-flight 查不了開口行程
+                raise LookupError("Kiwi 無法接手")
+            return kiwi.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
+        except Exception as e:
+            unconfirmable += 1
+            log(redact(f"Kiwi 接手確認失敗，視為確認不到：{trip.key} {type(e).__name__}: {e}"))
+            raise
+
+    kiwi_errors: list[tuple[str, Exception]] = []
+
+    def second_opinion(trip: RoundTrip):
+        t = trip.trip_type
+        try:
+            return kiwi.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
+        except Exception as e:  # noqa: BLE001 Kiwi 失敗不影響寄出，照常以 Google 結果
+            kiwi_errors.append((trip.key, e))
+            log(redact(f"Kiwi 第二意見失敗，照常以 Google 結果寄出：{trip.key} {type(e).__name__}: {e}"))
             return None
 
-    offers = confirm_candidates(candidates, quote, clock)
-    log(f"即時確認後保留 {len(offers)} 個")
+    offers = confirm_candidates(candidates, quote, clock, second_opinion if kiwi else lambda _: None, kiwi_confirm)
+    kiwi_confirmed = sum(o.google_url is None for o in offers)
+    log(f"即時確認後保留 {len(offers)} 個（其中 Kiwi 確認 {kiwi_confirmed} 個）")
     if quote_errors and events:  # 彙總成一筆，避免候選全失敗時寫 100 筆耗用 D1 寫入額度
         key, first = quote_errors[0]
-        events.warning("quote_failed", f"即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選（視為查不到）；"
+        events.warning("quote_failed", f"Google 即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選，"
+                                       f"其中 {kiwi_confirmed} 個改由 Kiwi 確認保留、{unconfirmable} 個 Kiwi 也失敗或無法接手；"
                                        f"第一筆 {key} {type(first).__name__}: {first}", "google", type(first).__name__)
+    if kiwi_errors and events:  # 同上，每輪彙總成一筆
+        key, first = kiwi_errors[0]
+        events.warning("kiwi_second_opinion_failed", f"Kiwi 第二意見失敗 {len(kiwi_errors)}/{len(offers)} 個行程（照常以 Google 結果寄出）；"
+                                                     f"第一筆 {key} {type(first).__name__}: {first}", "kiwi", type(first).__name__)
     stats = {"subscribers": len(subs), "legs": len(legs), "scan_months": months, "trips": len(trips),
-             "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors)}
-    return RoundResult(subs, destinations, cities, origin_ids, offers, stats)
+             "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors),
+             "source": source, "kiwi_failed": len(kiwi_errors), "kiwi_confirmed": kiwi_confirmed,
+             "kiwi_confirm_failed": unconfirmable,
+             # 有候選、但每個候選都因錯誤確認不到（沒有任何一筆正常查完）：不可靜默判成功（2026-12-07 核准）
+             "confirm_unavailable": bool(candidates) and unconfirmable == len(candidates)}
+    return RoundResult(subs, destinations, cities, origin_ids, offers, stats, source)
 
 
 def matched_digests(r: RoundResult, notifications: list[Notification], now: datetime) -> Iterator[tuple[Subscription, list]]:
@@ -189,9 +254,13 @@ def city_names(r: RoundResult) -> dict[str, str]:
 
 
 def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: str,
-            clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print) -> list[Path]:
-    """跑一輪查價，回傳寫出的彙整信檔案。``client`` 介面同 ``GoogleFlightsClient``（scan、quote）。"""
-    r = find_offers(db, client, slot, now, clock, log)
+            clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print,
+            kiwi=None) -> list[Path]:
+    """跑一輪查價，回傳寫出的彙整信檔案。``client`` 介面同 ``GoogleFlightsClient``（scan、quote）；``kiwi`` 見 ``find_offers``。"""
+    r = find_offers(db, client, slot, now, clock, log, kiwi=kiwi)
+    log(f"資料來源：{r.source}")
+    if r.stats["confirm_unavailable"]:
+        raise RuntimeError(CONFIRM_UNAVAILABLE)
     # 8. 彙整信寫入 outbox。試跑不產生真的管理 token（明文不得進檔案），連結用無效的預覽佔位值
     outbox.mkdir(parents=True, exist_ok=True)
     files = []
@@ -233,7 +302,7 @@ def send_digests(db, r: RoundResult, run_id: int, send, site_base_url: str, now:
 
 def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, admin_email: str,
              clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print,
-             secrets: tuple[str, ...] = (), monotonic: Callable[[], float] = time.monotonic) -> int:
+             secrets: tuple[str, ...] = (), monotonic: Callable[[], float] = time.monotonic, kiwi=None) -> int:
     """正式執行一輪，回傳 exit code（0 成功或已成功而略過、1 失敗）。
 
     ``db`` 介面同 ``D1HttpRepository``；``send(to, subject, text, headers)`` 同 ``GmailSmtpSender.send``。
@@ -253,16 +322,22 @@ def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, adm
     events.info("run_started", f"{slot_date} {slot} 第 {attempt} 次開始")  # Log 寫入失敗不會中止本輪（見 RunEventLogger）
     stats: dict = {"attempt": attempt}
     error: tuple[str, str, str] | None = None  # (error_code, source, message)
+    source = None  # 掃描完成才知道實際來源；未完成時 runs.source 保留 start_run 寫入的 google
     try:
-        r = find_offers(db, client, slot, now, clock, log, events)
+        r = find_offers(db, client, slot, now, clock, log, events, kiwi)
+        source = r.source
         stats |= r.stats
-        stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
-        if stats["mail_failed"]:
-            error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
-    except Exception as e:  # noqa: BLE001 Google 被擋、D1 失敗等整輪失敗（Kiwi 備援屬 Ticket 07）
+        if r.stats["confirm_unavailable"]:  # 讓重試與連續失敗通知照常運作
+            error = ("confirm_unavailable", "google", CONFIRM_UNAVAILABLE)
+        else:
+            stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
+            if stats["mail_failed"]:
+                error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
+    except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗、D1 失敗等整輪失敗
         error = (type(e).__name__, error_source(e), f"{type(e).__name__}: {e}")
+        source = source or getattr(e, "round_source", None)  # find_offers 切換來源後才失敗時標在例外上
     stats["duration_s"] = round(monotonic() - started, 1)
-    run_records.finish_run(db, run_id, "failed" if error else "success", stats, _iso(clock()))
+    run_records.finish_run(db, run_id, "failed" if error else "success", stats, _iso(clock()), source)
 
     if error is None:
         events.info("run_succeeded", f"{slot_date} {slot} 第 {attempt} 次成功，耗時 {stats['duration_s']} 秒，"
@@ -289,6 +364,7 @@ def main_real(slot: str) -> int:
         return 2
     from execution.price_check.integrations.gmail_smtp_sender import GmailSmtpSender
     from execution.price_check.integrations.google_flights_client import GoogleFlightsClient  # 載入 fli 較慢，用到才載入
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
     from execution.price_check.repositories.d1_http_repository import D1HttpRepository
 
     env = os.environ
@@ -296,7 +372,7 @@ def main_real(slot: str) -> int:
     sender = GmailSmtpSender(env["GMAIL_USER"], env["GMAIL_APP_PASSWORD"])
     try:
         return run_real(D1HttpRepository.from_env(), GoogleFlightsClient(), sender.send, slot, datetime.now(timezone.utc),
-                        env["SITE_BASE_URL"], env["ADMIN_EMAIL"], secrets=secrets)
+                        env["SITE_BASE_URL"], env["ADMIN_EMAIL"], secrets=secrets, kiwi=KiwiMcpClient())
     except Exception as e:  # noqa: BLE001 D1 無法寫入 runs／run_events，只能留在 Actions 執行紀錄
         print(f"查價失敗（無法寫入執行紀錄）：{type(e).__name__}: {redact(str(e), secrets)}", file=sys.stderr)
         return 1
@@ -313,6 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         print("試跑需要環境變數 PROJECT_DATA_ROOT（本機 D1 與 outbox 所在）", file=sys.stderr)
         return 2
     from execution.price_check.integrations.google_flights_client import GoogleFlightsClient  # 載入 fli 較慢，用到才載入
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
     from execution.price_check.repositories.local_d1_repository import LocalD1Repository, wrangler_database_id
 
     started = time.monotonic()
@@ -320,8 +397,9 @@ def main(argv: list[str] | None = None) -> int:
         db = LocalD1Repository.from_data_root(data_root, wrangler_database_id())
         print(f"本機 D1：{db.path}")
         files = run_dry(db, GoogleFlightsClient(), args.slot, datetime.now(timezone.utc),
-                        Path(data_root) / "temporary" / "outbox", os.environ.get("SITE_BASE_URL") or LOCAL_SITE)
-    except Exception as e:  # noqa: BLE001 Google 被擋等整輪失敗（Kiwi 備援屬 Ticket 07）
+                        Path(data_root) / "temporary" / "outbox", os.environ.get("SITE_BASE_URL") or LOCAL_SITE,
+                        kiwi=KiwiMcpClient())
+    except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗等整輪失敗
         print(f"查價失敗：{type(e).__name__}: {e}（耗時 {time.monotonic() - started:.1f} 秒）", file=sys.stderr)
         return 1
     print(f"試跑完成：彙整信 {len(files)} 封，整輪耗時 {time.monotonic() - started:.1f} 秒")

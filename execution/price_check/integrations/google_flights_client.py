@@ -8,7 +8,7 @@
   開口行程（A 出 B 回）fli 0.11.1 的 multi-city 會拋 ``SearchUnsupportedError``，只能比兩張單程。
 - 機場群為逗號分隔的 IATA 代碼字串（``"TPE,TSA"``），轉機類別為 ``"nonstop"``／``"one_stop"``。
 - 每次 fli 查詢之間間隔 ``pause_s`` 秒；每次查詢記一行到 ``queries`` 並交給 ``log``（實際查詢清單）。
-- fli 被擋或連線失敗時的例外原樣拋出，由呼叫端決定該輪失敗（Kiwi 備援屬 Ticket 07）。
+- fli 被擋或連線失敗時的例外原樣拋出，由呼叫端決定（掃描失敗時 ``run_price_check`` 改由 Kiwi 掃描）。
 """
 
 import time
