@@ -44,8 +44,8 @@ export default function SubscribePage() {
   if (options.full) return <Shell><p className="notice">名額已滿，目前無法訂閱。</p></Shell>;
   if (done) return <Shell><p className="notice">{done}</p></Shell>;
 
-  // 每次繪製與送出都以「現在」換算台灣日期，頁面開著跨過午夜也與 Worker 判定一致
-  const today = taiwanDate(new Date(Date.now() + clockOffset));
+  // 當下的台灣日期（以伺服器時差校正）；繪製與送出各自呼叫，頁面開著跨過午夜也與 Worker 判定一致
+  const currentToday = () => taiwanDate(new Date(Date.now() + clockOffset));
   const errorOf = (field: string) => errors.find((e) => e.field === field)?.message;
   const err = (field: string) => (errorOf(field) ? <p className="error" role="alert">{errorOf(field)}</p> : null);
   const int = (s: string) => (s.trim() === "" ? NaN : Number(s));
@@ -70,7 +70,7 @@ export default function SubscribePage() {
     };
     // 與 Worker 同一份驗證函式；Worker 仍會再驗一次
     const v = validateSubscription(input, {
-      today,
+      today: currentToday(), // 送出當下重新計算，不沿用上一次繪製的值
       thresholdMin: options.threshold.min,
       thresholdMax: options.threshold.max,
       destinations: options.destinations,
@@ -147,7 +147,7 @@ export default function SubscribePage() {
         <fieldset>
           <legend>有空的日期</legend>
           <DateRangesPicker
-            today={today}
+            today={currentToday()}
             anyTime={anyTime}
             ranges={dateRanges}
             onChange={(a, r) => {
