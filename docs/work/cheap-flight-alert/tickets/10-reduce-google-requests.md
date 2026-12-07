@@ -19,9 +19,12 @@
 - `runs.stats_json` 增加 `legs_near`、`legs_far`、`legs_skipped_no_flight`、`google_scan_calls`、`google_scan_dates`；試跑輸出逐航段列出本輪「近期／整年（輪到遠期、新航段、無航班重試…）／跳過（無航班，某日重試）」。
 - 以拋棄式本機 D1 與注入的假 client 連續模擬多天 morning／evening 驗證上述行為。
 - 不得退化：候選上限（每輪 15、每城市 5）、Kiwi 接手確認、`confirm_unavailable`、寄信前先寫紀錄、試跑不寄信不寫正式 D1、`runs.source`、一般價格少於 7 個日期不判斷。
-- 不新增 migration。
+- （Review r1）新增 `migrations/0007`：`leg_calendars_latest.airports`、`far_scanned_at`，舊資料 NULL＝尚未建立。Ticket 10 之前寫入的空表與只有 3 個月的表、機場清單已變更的表，下一輪不分時段掃整年且不沿用舊價格；`leg_calendars_daily` 保留。
+- （Review r1）掃描有日期沒載入時，範圍內沒拿到價格的舊日期保留；遠期超過 7 天未完整更新時提早補查（遠期 7 個日期少 1 個沒載入時，候選不消失）。
+- （Review r1）Google 與 Kiwi 掃描都失敗的輪次，`stats_json` 仍含已累加的掃描計數。
+- 部署順序：先對正式 D1 套用 0007，再讓查價程式的新版生效。
 
 ## 必要寫入範圍
 
-- `execution/price_check/services/scan_planner.py`（新增）、`run_price_check.py`、`integrations/google_flights_client.py` 與對應測試。
+- `migrations/0007_leg_calendars_latest_scan_state.sql`（新增）、`execution/price_check/services/scan_planner.py`（新增）、`run_price_check.py`、`integrations/google_flights_client.py` 與對應測試。
 - `docs/planning/architecture.md`（請求量估算）、`spec.md` 補充、`AGENTS.md`。

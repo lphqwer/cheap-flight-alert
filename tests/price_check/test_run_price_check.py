@@ -114,8 +114,8 @@ TPE_TYO = Leg("TPE,TSA", "TYO", "nonstop", "outbound")
 class ScriptedClient(FakeClient):
     """依 (出發, 抵達) 回傳固定價格表（只取掃描範圍內的日期）；``failed`` 模擬 fli 有日期沒載入。"""
 
-    def __init__(self, tables, failed=0):
-        super().__init__({})
+    def __init__(self, tables, failed=0, quotes=None):
+        super().__init__(quotes or {})
         self.tables, self.failed = tables, failed
 
     def scan(self, departure, arrival, stops, start, end):
@@ -450,3 +450,115 @@ def test_dry_run_requires_project_data_root(monkeypatch, capsys):
     monkeypatch.delenv("PROJECT_DATA_ROOT", raising=False)
     assert main(["--slot", "morning", "--dry-run"]) == 2
     assert "PROJECT_DATA_ROOT" in capsys.readouterr().err
+
+
+# --- Ticket 10 Review r1 ---
+
+RETURN_TYO = Leg("TYO", "TPE,TSA", "nonstop", "return")
+
+
+def _today(n):
+    return date(2026, 12, 7) + timedelta(days=n)
+
+
+def _scan_ends(client):
+    return {(q[1], q[5]) for q in client.queries if q[0] == "scan"}
+
+
+def _legacy_row(db, direction, prices, scanned_at):
+    """Ticket 10 之前的查價程式寫入的列（只有 0001 的欄位）。"""
+    tyo = db.query("SELECT id FROM destinations WHERE city_code = 'TYO'")[0]["id"]
+    db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at)"
+             " VALUES (?, 'taipei', ?, 'nonstop', 'google', ?, ?)",
+             [direction, tyo, json.dumps({d.isoformat(): p for d, p in prices.items()}), scanned_at])
+    return tyo
+
+
+def test_calendars_written_before_ticket_10_are_rebuilt_with_a_full_year_scan(db, tmp_path):
+    # B-1：舊版部分日期失敗後寫入的空表、舊版 evening 只有 3 個月的表，都不能當成新版已建立的基線
+    for slot in ("morning", "evening"):
+        db.query("DELETE FROM leg_calendars_latest")
+        _legacy_row(db, "outbound", {}, "2026-12-06T11:17:00Z")
+        tyo = _legacy_row(db, "return", {_today(-1) + timedelta(days=i): 5000 for i in range(91)}, "2026-12-06T11:17:00Z")
+        db.query("INSERT OR IGNORE INTO leg_calendars_daily (scan_date, direction, origin_id, destination_id, stops, source,"
+                 " prices_json, scanned_at) VALUES ('2026-12-06', 'return', 'taipei', ?, 'nonstop', 'google', '{}', ?)",
+                 [tyo, "2026-12-06T01:17:00Z"])
+        client = FakeClient({})
+        _dry(db, tmp_path, client, _day(0, slot), slot)
+        assert _scan_ends(client) == {("TPE,TSA", date(2027, 12, 7)), ("NRT,HND", date(2027, 12, 7))}, slot
+    assert len(db.query("SELECT * FROM leg_calendars_daily WHERE scan_date = '2026-12-06'")) == 1  # 歷史保留
+
+
+def test_far_scan_with_unloaded_dates_keeps_old_prices_and_is_retried_next_morning(db, tmp_path):
+    # B-2：遠期 6 月只有 7 個出發日（1 個特價）；有日期沒載入時不能當成售罄刪掉
+    db.query("UPDATE subscribers SET any_time = 1 WHERE id = 1")
+    june = {date(2027, 6, 1) + timedelta(days=i): 5000 for i in range(7)} | {date(2027, 6, 4): 2000}
+    back = {_today(0) + timedelta(days=i): 5000 for i in range(400)}
+    quotes = {date(2027, 6, 4): Quote(7500, ("IT",), 0, "round_trip", "https://g/0604")}
+    sold_out = {d: p for d, p in june.items() if d != date(2027, 6, 2)}
+
+    def run(n, table, failed=0):
+        client = ScriptedClient({("TPE,TSA", "NRT,HND"): table, ("NRT,HND", "TPE,TSA"): back}, failed, quotes)
+        _dry(db, tmp_path, client, _day(n))
+        return client
+
+    run(0, june)
+    k = next(n for n in range(1, 8) if far_scan_due(TPE_TYO, _today(n)))
+    run(k, june)  # 輪到遠期，完整載入
+    client = run(k + 7, sold_out, failed=1)  # 下次輪到遠期：6/2 沒載入
+    assert date(2027, 6, 2) in _latest(db)[0]  # 保留舊價，6 月仍有 7 個日期
+    assert date(2027, 6, 4) in [q[4] for q in client.queries if q[0] == "quote"]  # 特價仍是候選
+    client = run(k + 8, sold_out)  # 隔天 morning：遠期沒完整更新過，提早補查；這次完整載入，6/2 真的售罄
+    assert ("TPE,TSA", add_months(_today(k + 8), 12)) in _scan_ends(client)
+    assert date(2027, 6, 2) not in _latest(db)[0]
+    assert not [q for q in client.queries if q[0] == "quote"]  # 剩 6 個日期：一般價格不判斷
+
+
+def test_changing_a_destinations_airports_discards_its_old_calendars(db, tmp_path):
+    # B-3：同一目的地 ID 換機場清單後，舊機場的空表（無航班）與遠期價格都不能沿用
+    back = {_today(0) + timedelta(days=i): 5000 for i in range(366)}
+    _dry(db, tmp_path, ScriptedClient({("NRT,HND", "TPE,TSA"): back}), _day(0))  # 去程無航班
+    db.query("UPDATE destinations SET airport_codes = 'NRT' WHERE city_code = 'TYO'")
+    near = {d: 6000 for d in back if d <= date(2027, 3, 8)}
+    client = ScriptedClient({("TPE,TSA", "NRT"): near, ("NRT", "TPE,TSA"): near})
+    logs = []
+    _dry(db, tmp_path, client, _day(1, "evening"), "evening", logs)
+    assert _scan_ends(client) == {("TPE,TSA", date(2027, 12, 8)), ("NRT", date(2027, 12, 8))}
+    assert _latest(db, "return")[0] == {d: p for d, p in near.items() if d >= _today(1)}  # 舊機場的遠期價格不留
+    assert any("機場清單已變更" in line for line in logs)
+
+
+class DipClient(FakeClient):
+    def __init__(self, quotes, dips):
+        super().__init__(quotes)
+        self.dips = dips
+
+    def scan(self, departure, arrival, stops, start, end):
+        self.queries.append(("scan", departure, arrival, stops, start, end))
+        dips = self.dips if departure == "TPE,TSA" else {}
+        return {start + timedelta(days=i): dips.get(start + timedelta(days=i), self.base) for i in range((end - start).days + 1)}
+
+
+FAR_DIPS = {date(2027, 6, 10): 2000, date(2027, 6, 15): 2000, date(2027, 6, 20): 2000}
+
+
+def test_far_candidates_come_from_the_merged_calendar_only_in_the_morning(db, tmp_path):
+    # A-1：3 個月之後的特價
+    db.query("UPDATE subscribers SET any_time = 1 WHERE id = 1")
+    quotes = {d: Quote(7500, ("IT",), 0, "round_trip", f"https://g/{d}") for d in FAR_DIPS}
+    _dry(db, tmp_path, DipClient(quotes, FAR_DIPS), _day(0))  # 新航段：整年
+    n = next(n for n in range(1, 8) if not far_scan_due(TPE_TYO, _today(n)) and not far_scan_due(RETURN_TYO, _today(n)))
+
+    morning = DipClient(quotes, {})
+    _dry(db, tmp_path, morning, _day(n))  # 非遠期日：只掃近期
+    assert {q[5] for q in morning.queries if q[0] == "scan"} == {add_months(_today(n), 3)}
+    assert {q[4] for q in morning.queries if q[0] == "quote"} == set(FAR_DIPS)  # 遠期候選來自合併表
+
+    evening = DipClient(quotes, FAR_DIPS)
+    _dry(db, tmp_path, evening, _day(n, "evening"), "evening")
+    assert not [q for q in evening.queries if q[0] == "quote"]  # evening 只用近期
+
+    google, kiwi = BlockedGoogle(quotes), KiwiScanner({})
+    run_dry(db, google, "morning", _day(n + 1), tmp_path / "outbox", SITE, clock=lambda: _day(n + 1), log=lambda _: None, kiwi=kiwi)
+    assert not [q for q in google.queries + kiwi.queries if q[0] == "quote" and q[4] in FAR_DIPS]  # Kiwi 備援輪只用近期
+    assert _latest(db)[0][date(2027, 6, 10)] == 2000  # Kiwi 合併後遠期價格仍保留

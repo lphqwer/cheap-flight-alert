@@ -114,6 +114,20 @@ def test_stats_count_scanned_and_skipped_legs_and_google_requests(db):
     assert [stats()[k] for k in keys] == [1, 0, 1, 1, 91]
 
 
+def test_failed_scan_round_still_records_google_scan_stats(db):
+    # B-4：Google 第 2 個 scan 被擋、Kiwi 備援也失敗時，仍記下已發出的 Google 請求量
+    class SecondScanBlocked(FakeClient):
+        def scan(self, *args):
+            if sum(q[0] == "scan" for q in self.queries) == 1:
+                self.queries.append(("scan", *args))
+                raise RuntimeError("429 Too Many Requests")
+            return super().scan(*args)
+
+    assert real(db, FakeSender(), client=SecondScanBlocked({}), kiwi=BlockedClient({})) == 1
+    stats = json.loads(db.query("SELECT stats_json FROM runs")[0]["stats_json"])
+    assert (stats["legs_near"], stats["google_scan_calls"], stats["google_scan_dates"]) == (2, 2, 2 * 366)
+
+
 def test_retry_after_success_ends_immediately(db):
     send = FakeSender()
     real(db, send)
