@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 import scripts.smoke.kiwi_mcp as km
 
 
@@ -21,3 +23,13 @@ def test_empty_itineraries_is_not_success(monkeypatch, capsys):
 def test_itineraries_present_is_success(monkeypatch, capsys):
     rc, last = run_with(monkeypatch, capsys, ([], {"itineraries": [{"price": 8292.0}]}, False))
     assert rc == 0 and last.startswith("結論：成立")
+
+
+@pytest.mark.parametrize("structured", [{"itineraries": "unavailable"}, {"itineraries": {"a": 1}},
+                                        {"itineraries": 1}, {"itineraries": []}, {}])
+def test_itineraries_must_be_non_empty_list(structured):
+    assert km.has_itineraries([], structured, False) is False
+
+
+def test_non_empty_list_is_valid():
+    assert km.has_itineraries([], {"itineraries": [{"price": 1}]}, False) is True

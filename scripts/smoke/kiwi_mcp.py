@@ -34,7 +34,8 @@ def has_itineraries(texts: list[str], structured: dict | None, is_error: bool) -
             body = json.loads(texts[0])
         except ValueError:
             return False
-    return isinstance(body, dict) and bool(body.get("itineraries"))
+    items = body.get("itineraries") if isinstance(body, dict) else None
+    return isinstance(items, list) and len(items) > 0
 
 
 def main() -> int:

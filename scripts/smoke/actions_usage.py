@@ -58,6 +58,10 @@ def main() -> int:
     p.add_argument("--overhead-min", type=float, default=1.0, help="每個 job 的固定開銷（分鐘）")
     p.add_argument("--failed-retries", type=int, default=4, help="每月預留幾次主排程失敗後的完整重試")
     a = p.parse_args()
+    # 負數會把用量扣小、0 天會除以零，必須在任何查詢前拒絕
+    invalid = [f"--{k.replace('_', '-')}" for k, v in vars(a).items() if v < (1 if k == "sample_days" else 0)]
+    if invalid:
+        p.error(f"{'、'.join(invalid)} 不可為負數（--sample-days 至少 1）")
     start = date.today() + timedelta(days=7)
     passengers = PassengerInfo(adults=1)
     try:

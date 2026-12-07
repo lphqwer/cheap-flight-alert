@@ -78,3 +78,18 @@ def test_kiwi_without_itineraries_makes_measurement_invalid(monkeypatch, capsys,
     monkeypatch.setattr(sys, "argv", ["actions_usage"])
     assert au.main() == 1
     assert "Kiwi search-flight" in capsys.readouterr().out.strip().splitlines()[-1]
+
+
+@pytest.mark.parametrize("argv", [["--failed-retries", "-1"], ["--failed-retries", "-20"], ["--sleep", "-100"],
+                                  ["--legs", "-5"], ["--sample-days", "0"]])
+def test_invalid_numbers_rejected_before_any_query(monkeypatch, argv):
+    def no_query(*a, **k):
+        raise AssertionError("不應發出任何查詢")
+
+    monkeypatch.setattr(SearchDates, "search", no_query)
+    monkeypatch.setattr(SearchFlights, "search", no_query)
+    monkeypatch.setattr(au, "kiwi_search", no_query)
+    monkeypatch.setattr(sys, "argv", ["actions_usage", *argv])
+    with pytest.raises(SystemExit) as info:
+        au.main()
+    assert info.value.code != 0
