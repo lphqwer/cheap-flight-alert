@@ -81,9 +81,7 @@ def load_notifications(db) -> list[Notification]:
 def save_calendar(db, leg: Leg, prices: dict[date, int], origin_ids: dict[str, str],
                   cities: dict[str, dict], scan_date: date, scanned_at: str) -> None:
     """寫入最新價格表；同一台灣日期的第一輪另存每日歷史（之後同日的輪次不覆蓋）。"""
-    outbound = leg.departure in origin_ids
-    origin, city = (leg.departure, leg.arrival) if outbound else (leg.arrival, leg.departure)
-    key = ["outbound" if outbound else "return", origin_ids[origin], cities[city]["id"], leg.stops]
+    key = [leg.direction, origin_ids[leg.origin], cities[leg.city]["id"], leg.stops]
     prices_json = json.dumps({d.isoformat(): p for d, p in sorted(prices.items())}, separators=(",", ":"))
     db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at)"
              " VALUES (?, ?, ?, ?, 'google', ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
@@ -102,8 +100,8 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     origin_ids = {r["airport_codes"]: r["id"] for r in db.query("SELECT id, airport_codes FROM origins")}
     subs = load_subscriptions(db)
 
-    def airports(place: str) -> str:  # 城市→機場代碼；出發機場群原樣
-        return cities[place]["airport_codes"] if place in cities else place
+    def airports(city: str) -> str:
+        return cities[city]["airport_codes"]
 
     # 1–2. 整理航段、掃描並儲存價格表
     legs = plan_legs(subs, destinations)
@@ -113,7 +111,8 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     end = add_months(today, HORIZON_MONTHS)
     calendars = {}
     for leg in legs:
-        calendars[leg] = client.scan(airports(leg.departure), airports(leg.arrival), leg.stops, today, end)
+        ends = (leg.origin, airports(leg.city))
+        calendars[leg] = client.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
         save_calendar(db, leg, calendars[leg], origin_ids, cities, today, _iso(now))
 
     # 3–5. 組合、一般價格、候選

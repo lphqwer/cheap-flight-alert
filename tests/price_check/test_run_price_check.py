@@ -142,6 +142,21 @@ def test_cities_with_the_same_chinese_name_stay_separate(db, tmp_path):
     assert {r["destination_id"] for r in db.query("SELECT destination_id FROM leg_calendars_latest")} == {pdx}
 
 
+def test_city_code_equal_to_an_origin_airport_code_keeps_leg_direction(db, tmp_path):
+    # 回歸（Review r2）：目的地 city_code KHH 與出發機場群 KHH 相同時，回程 KHH→TPE,TSA 不可被當成去程
+    db.query("INSERT INTO destinations (country_code, country_name_zh, country_sort, city_code, city_name_zh, airport_codes,"
+             " sort_order) VALUES ('TW', '台灣', 99, 'KHH', '高雄', 'KHH', 1)")
+    khh = db.query("SELECT id FROM destinations WHERE city_code = 'KHH'")[0]["id"]
+    db.query("UPDATE subscriber_destinations SET country_code = 'TW', destination_id = ? WHERE subscriber_id = 1", [khh])
+    client = FakeClient({})
+    run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    assert sorted(q[1:3] for q in client.queries if q[0] == "scan") == [("KHH", "TPE,TSA"), ("TPE,TSA", "KHH")]
+    assert db.query("SELECT direction, origin_id, destination_id FROM leg_calendars_latest ORDER BY direction") == [
+        {"direction": "outbound", "origin_id": "taipei", "destination_id": khh},
+        {"direction": "return", "origin_id": "taipei", "destination_id": khh}]
+
+
 def test_no_offers_writes_no_mail_and_no_token(db, tmp_path):
     files = run_dry(db, FakeClient({}), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
     assert files == [] and db.query("SELECT * FROM manage_tokens") == []
