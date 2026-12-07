@@ -24,6 +24,20 @@ async def search(args: dict) -> tuple[list[str], dict | None, bool]:
     return texts, result.structured_content, bool(result.is_error)
 
 
+def has_itineraries(texts: list[str], structured: dict | None, is_error: bool) -> bool:
+    """至少有一筆行程才算有效回應；沒有 structured 時解析第一個文字區塊的 JSON，格式不明一律視為無效。"""
+    if is_error:
+        return False
+    body = structured
+    if body is None and texts:
+        try:
+            body = json.loads(texts[0])
+        except ValueError:
+            return False
+    items = body.get("itineraries") if isinstance(body, dict) else None
+    return isinstance(items, list) and len(items) > 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--origin", default="TPE")
@@ -46,6 +60,7 @@ def main() -> int:
         print(f"結論：不成立：MCP 呼叫失敗 {type(e).__name__}: {e}")
         return 1
 
+    ok = has_itineraries(texts, structured, is_error)
     body = structured if structured is not None else texts
     print("回應摘要（前 1500 字）：")
     print(json.dumps(body, ensure_ascii=False)[:1500])
@@ -58,10 +73,10 @@ def main() -> int:
         path.write_text(json.dumps({"arguments": tool_args, "is_error": is_error, "content_text": texts,
                                     "structured_content": structured}, ensure_ascii=False, indent=1))
         print(f"fixture 已存到 {path}")
-    if is_error or not (texts or structured):
-        print("結論：不成立：Kiwi 回傳錯誤或空回應")
+    if not ok:
+        print("結論：不成立：Kiwi 回傳錯誤、空回應或沒有任何行程")
         return 1
-    print("結論：成立：Kiwi search-flight 有回應")
+    print("結論：成立：Kiwi search-flight 回傳行程")
     return 0
 
 
