@@ -497,24 +497,24 @@ function TrendsSection({ api }: SectionProps) {
   const [selected, setSelected] = useState("");
   const [points, setPoints] = useState<TrendPoint[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const latest = useRef(""); // 最後選的航線：快速切換時，較慢回來的舊回應（成功或失敗）都不更新畫面
+  const latest = useRef(0); // 每次選擇遞增的請求編號：只有最新一次請求的回應（成功或失敗）會更新畫面，A→B→A 也不例外
   const { error, load } = useLoad<{ routes: TrendRoute[] }>(api, "price-trends", (body) => setRoutes(body.routes));
   if (!routes) return <Loading error={error} retry={load} />;
   if (routes.length === 0) return <p className="hint">每日歷史價格表還沒有資料。</p>;
 
   async function choose(q: string) {
-    latest.current = q;
+    const id = ++latest.current;
     setSelected(q);
     setPoints(null);
     setMsg(null);
     if (!q) return;
     try {
       const r = await api<{ points: TrendPoint[] }>("GET", `price-trends?${q}`);
-      if (latest.current !== q) return;
+      if (latest.current !== id) return;
       if (r.status === 200) setPoints(r.body.points);
       else setMsg({ ok: false, text: r.body.message ?? `讀取失敗（${r.status}）` });
     } catch {
-      if (latest.current === q) setMsg({ ok: false, text: "網路連線失敗，請稍後再試。" });
+      if (latest.current === id) setMsg({ ok: false, text: "網路連線失敗，請稍後再試。" });
     }
   }
 
