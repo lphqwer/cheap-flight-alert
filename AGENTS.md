@@ -36,6 +36,7 @@
 - 寫入：`scripts/set_invite_code.py`（Python `hmac`）；Worker 驗證／後台換碼以 WebCrypto `crypto.subtle` 的 `HMAC` + `SHA-256` 算出同一值後比對。
 - 測試向量：pepper `test-pepper`、邀請碼 `"  test-invite "` → `43d67068c5aa8b56712b9e4d4044cf79d3cb668ce7c858b0db179cb157527562`（`tests/scripts/test_set_invite_code.py`）。
 - `invite_code_hash` 為 NULL 表示尚未設定邀請碼，訂閱應一律拒絕。
+- `settings.invite_code`（`migrations/0005`，Ticket 08 核准後變更）：去除前後空白後的明文，只供後台 `GET /api/admin/invite-code` 顯示與複製；與雜湊由後台換碼或 `scripts/set_invite_code.py` 以同一陳述式寫入。訂閱驗證只用雜湊。
 
 ## Token 雜湊（Ticket 03 決定，04、06、08 沿用）
 
