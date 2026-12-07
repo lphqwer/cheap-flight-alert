@@ -1,6 +1,15 @@
 // 後台 API：除了要登入連結與換 session 外，一律先檢查 session cookie
 import type { Deps, Env } from "../index";
-import { getAdminSettings, getInviteCode, listAllDestinations, listSubscribers, disableSubscriber } from "../repositories/admin_repository";
+import {
+  getAdminSettings,
+  getInviteCode,
+  listAllDestinations,
+  listSubscribers,
+  disableSubscriber,
+  listRuns,
+  listNotifications,
+  listTrendRoutes,
+} from "../repositories/admin_repository";
 import { countActiveSubscribers } from "../repositories/subscriber_repository";
 import { MailSendError } from "../services/mail_rate_limit_service";
 import {
@@ -8,6 +17,7 @@ import {
   changeInviteCode,
   createSession,
   isAdmin,
+  priceTrend,
   replaceDestinations,
   requestLoginLink,
   saveSettings,
@@ -94,3 +104,15 @@ export const getDestinations = requireAdmin(async (_request, env) => Response.js
 export const putDestinations = requireAdmin(async (request, env) =>
   savedResponse(await replaceDestinations(env.DB, await readJson(request)), (destinations) => ({ destinations })),
 );
+
+// 只讀頁：顯示最近一段（約 30 天 × 2 時段含重試；寄信紀錄最近 200 封）
+export const getRuns = requireAdmin(async (_request, env) => Response.json(await listRuns(env.DB, 120)));
+
+export const getNotifications = requireAdmin(async (_request, env) => Response.json({ notifications: await listNotifications(env.DB, 200) }));
+
+/** 不帶參數：可選的航線；帶 direction、originId、destinationId、stops：該航線每日最低價 */
+export const getPriceTrends = requireAdmin(async (request, env) => {
+  const q = new URL(request.url).searchParams;
+  if (q.toString() === "") return Response.json({ routes: await listTrendRoutes(env.DB) });
+  return savedResponse(await priceTrend(env.DB, q), (points) => ({ points }));
+});

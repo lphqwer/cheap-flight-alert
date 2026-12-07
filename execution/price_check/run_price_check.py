@@ -1,10 +1,15 @@
-"""查價入口（GitHub Actions 執行）。
+"""查價入口（GitHub Actions workflow ``price-check`` 執行）。
 
-目前只支援 ``--dry-run``：以 Google Flights 與本機 D1（``$PROJECT_DATA_ROOT/databases``）跑完整一輪，
-彙整信寫成檔案到 ``$PROJECT_DATA_ROOT/temporary/outbox/``，不寄信、不連正式 D1。
-正式執行（寄信、寫正式 D1、notifications／runs 紀錄）由 Ticket 06 實作。
-Kiwi（Ticket 07）：每個確認保留的行程附 Kiwi 第二意見；Google 掃描失敗時整輪改由 Kiwi 掃描，``RoundResult.source`` 記錄實際來源。
-執行：uv run --env-file .env python -m execution.price_check.run_price_check --slot morning --dry-run
+- 正式執行：Google Flights 掃描 → 即時確認 → 寄彙整信（Gmail 小號），讀寫正式 D1（HTTP API）；
+  ``runs``／``run_events``／``confirmed_offers``／``notifications``／``manage_tokens`` 留紀錄。
+  同一時段（台灣日期＋slot）已成功時直接結束（重試排程用）；主排程與重試都失敗、且上一個時段也失敗時寄失敗通知給管理者。
+  需要環境變數 ``REAL_RUN_ENV``。
+- ``--dry-run``：以本機 D1（``$PROJECT_DATA_ROOT/databases``）跑完整一輪，彙整信寫成檔案到
+  ``$PROJECT_DATA_ROOT/temporary/outbox/``，不寄信、不連正式 D1、不寫 manage_tokens／runs。
+- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）。
+- Kiwi（Ticket 07）：每個確認保留的行程附 Kiwi 第二意見；Google 掃描失敗時整輪改由 Kiwi 掃描，
+  ``RoundResult.source`` 為本輪價格表實際來源（正式執行寫入 ``runs.source``）。
+執行：uv run --env-file .env python -m execution.price_check.run_price_check --slot morning [--dry-run]
 """
 
 import argparse
@@ -12,11 +17,14 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from execution.price_check.repositories import run_records
+from execution.price_check.run_event_logger import RunEventLogger, error_source, redact
+from execution.price_check.services import run_health_monitor as health
 from execution.price_check.services.candidate_selector import select_candidates
 from execution.price_check.services.digest_composer import compose_digest
 from execution.price_check.services.itinerary_composer import HORIZON_MONTHS, RoundTrip, add_months, compose_round_trips
@@ -27,13 +35,9 @@ from execution.price_check.services.typical_price_calculator import typical_pric
 
 LOCAL_SITE = "http://localhost:8787"  # wrangler dev 預設網址；未設 SITE_BASE_URL 時信中連結指向本機
 DRY_RUN_TOKEN = "dry-run-preview"  # 不是 43 字元 token、manage_tokens 也沒有它的雜湊，連結必定無效
-
-
-@dataclass(frozen=True)
-class RoundResult:
-    files: list[Path]  # 寫出的彙整信
-    source: str  # 本輪價格表實際來源（runs.source）：google／kiwi
-    offers: list[ConfirmedOffer]  # 即時確認保留的行程（confirmed_offers，含 kiwi_ 欄位）
+EVENING_SCAN_MONTHS = 3  # 每月 Actions 用量估算超過 2,000 分鐘，套用已核准備援（architecture.md「每月 GitHub Actions 用量估算」）
+REAL_RUN_ENV = ("CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_API_TOKEN", "GMAIL_USER", "GMAIL_APP_PASSWORD", "ADMIN_EMAIL",
+                "SITE_BASE_URL")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -101,11 +105,27 @@ def save_calendar(db, leg: Leg, prices: dict[date, int], origin_ids: dict[str, s
              [scan_date.isoformat(), *key, source, prices_json, scanned_at])
 
 
-def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: str,
-            clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print,
-            kiwi=None) -> RoundResult:
-    """跑一輪查價。``client`` 介面同 ``GoogleFlightsClient``（scan、quote）；``kiwi`` 同 ``KiwiMcpClient``（scan、quote），
-    省略時不查第二意見，Google 掃描失敗即整輪失敗。"""
+@dataclass
+class RoundResult:
+    """一輪查價到即時確認為止的結果（試跑與正式執行共用）。"""
+    subs: list[Subscription]
+    destinations: list[Destination]
+    cities: dict[str, dict]  # {city_code: destinations 列}
+    origin_ids: dict[str, str]  # {機場群: origins.id}
+    offers: list[ConfirmedOffer]  # 含 kiwi_ 欄位（第二意見）
+    stats: dict
+    source: str = "google"  # 本輪價格表實際來源（runs.source）：google／kiwi
+
+
+def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], datetime], log: Callable[[str], None],
+                events: RunEventLogger | None = None, kiwi=None) -> RoundResult:
+    """步驟 1–6：整理航段、掃描並儲存價格表、組合、一般價格、候選、即時確認。``client`` 介面同 ``GoogleFlightsClient``。
+
+    ``events``：正式執行時傳入，外部服務的非致命失敗寫入 run_events；試跑為 None（只印出）。
+    ``kiwi``：介面同 ``KiwiMcpClient``（scan、quote）。Google 掃描失敗時整輪改由 Kiwi 掃描；每個確認保留的行程查 Kiwi 第二意見。
+    省略時不查第二意見，Google 掃描失敗即整輪失敗。
+    掃描失敗的例外標上 ``source``（google，或備援時 kiwi）後原樣拋出（來源由呼叫邊界決定，不靠底層例外的模組名）。
+    """
     today = now.astimezone(TAIPEI).date()
     destinations, cities = load_destinations(db)
     origin_ids = {r["airport_codes"]: r["id"] for r in db.query("SELECT id, airport_codes FROM origins")}
@@ -116,26 +136,35 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
 
     # 1–2. 整理航段、掃描並儲存價格表
     legs = plan_legs(subs, destinations)
-    log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需掃描航段 {len(legs)} 個：")
+    months = HORIZON_MONTHS if slot == "morning" else EVENING_SCAN_MONTHS
+    log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需掃描航段 {len(legs)} 個（未來 {months} 個月）：")
     for leg in legs:
         log(f"  {leg.departure}→{leg.arrival} {leg.stops}")
-    end = add_months(today, HORIZON_MONTHS)
+    end = add_months(today, months)
 
-    def scan_all(scanner) -> dict:
+    def scan_all(scanner, source: str) -> dict:
         calendars = {}
         for leg in legs:
             ends = (leg.origin, airports(leg.city))
-            calendars[leg] = scanner.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+            try:
+                calendars[leg] = scanner.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+            except Exception as e:
+                e.source = source  # run_event_logger.error_source 讀取
+                raise
         return calendars
 
     source = "google"
     try:
-        calendars = scan_all(client)
+        calendars = scan_all(client, "google")
     except Exception as e:
         if kiwi is None:
             raise
-        log(f"Google 掃描失敗，本輪改由 Kiwi 掃描：{type(e).__name__}: {e}")
-        source, calendars = "kiwi", scan_all(kiwi)  # Kiwi 也失敗時整輪失敗
+        message = f"Google 掃描失敗，本輪改由 Kiwi 掃描：{type(e).__name__}: {e}"
+        if events:
+            events.warning("scan_fallback_kiwi", message, "google", type(e).__name__)
+        else:
+            log(redact(message))
+        source, calendars = "kiwi", scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
     for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
         save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
 
@@ -146,48 +175,183 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     log(f"組合行程 {len(trips)} 個，一般價格 {len(typical)} 組，候選 {len(candidates)} 個")
 
     # 6. 即時確認
+    quote_errors: list[tuple[str, Exception]] = []
+
     def quote(trip: RoundTrip):
         t = trip.trip_type
         try:
             return client.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
         except Exception as e:  # noqa: BLE001 單一候選確認失敗＝確認不到，不寄
-            log(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}")
+            quote_errors.append((trip.key, e))
+            log(redact(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}"))
             return None
+
+    kiwi_errors: list[tuple[str, Exception]] = []
 
     def second_opinion(trip: RoundTrip):
         t = trip.trip_type
         try:
             return kiwi.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
         except Exception as e:  # noqa: BLE001 Kiwi 失敗不影響寄出，照常以 Google 結果
-            log(f"Kiwi 第二意見失敗，照常以 Google 結果寄出：{trip.key} {type(e).__name__}: {e}")
+            kiwi_errors.append((trip.key, e))
+            log(redact(f"Kiwi 第二意見失敗，照常以 Google 結果寄出：{trip.key} {type(e).__name__}: {e}"))
             return None
 
     offers = confirm_candidates(candidates, quote, clock, second_opinion if kiwi else lambda _: None)
     log(f"即時確認後保留 {len(offers)} 個")
+    if quote_errors and events:  # 彙總成一筆，避免候選全失敗時寫 100 筆耗用 D1 寫入額度
+        key, first = quote_errors[0]
+        events.warning("quote_failed", f"即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選（視為查不到）；"
+                                       f"第一筆 {key} {type(first).__name__}: {first}", "google", type(first).__name__)
+    if kiwi_errors and events:  # 同上，每輪彙總成一筆
+        key, first = kiwi_errors[0]
+        events.warning("kiwi_second_opinion_failed", f"Kiwi 第二意見失敗 {len(kiwi_errors)}/{len(offers)} 個行程（照常以 Google 結果寄出）；"
+                                                     f"第一筆 {key} {type(first).__name__}: {first}", "kiwi", type(first).__name__)
+    stats = {"subscribers": len(subs), "legs": len(legs), "scan_months": months, "trips": len(trips),
+             "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors),
+             "source": source, "kiwi_failed": len(kiwi_errors)}
+    return RoundResult(subs, destinations, cities, origin_ids, offers, stats, source)
 
-    # 7–8. 比對、彙整信寫入 outbox。試跑不產生真的管理 token（明文不得進檔案），連結用無效的預覽佔位值
-    notifications = load_notifications(db)
-    city_names = {code: r["city_name_zh"] for code, r in cities.items()}
+
+def matched_digests(r: RoundResult, notifications: list[Notification], now: datetime) -> Iterator[tuple[Subscription, list]]:
+    """步驟 7：每位訂閱者本輪符合的行程（不重複寄、每日上限由 match_offers 判定）。"""
+    for sub in r.subs:
+        matched = match_offers(sub, r.offers, r.destinations, notifications, now)
+        if matched:
+            yield sub, matched
+
+
+def city_names(r: RoundResult) -> dict[str, str]:
+    return {code: row["city_name_zh"] for code, row in r.cities.items()}
+
+
+def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: str,
+            clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print,
+            kiwi=None) -> list[Path]:
+    """跑一輪查價，回傳寫出的彙整信檔案。``client`` 介面同 ``GoogleFlightsClient``（scan、quote）；``kiwi`` 見 ``find_offers``。"""
+    r = find_offers(db, client, slot, now, clock, log, kiwi=kiwi)
+    log(f"資料來源：{r.source}")
+    # 8. 彙整信寫入 outbox。試跑不產生真的管理 token（明文不得進檔案），連結用無效的預覽佔位值
     outbox.mkdir(parents=True, exist_ok=True)
     files = []
-    for sub in subs:
-        matched = match_offers(sub, offers, destinations, notifications, now)
-        if not matched:
-            continue
-        digest = compose_digest(sub, matched, site_base_url, DRY_RUN_TOKEN, city_names)
+    for sub, matched in matched_digests(r, load_notifications(db), now):
+        digest = compose_digest(sub, matched, site_base_url, DRY_RUN_TOKEN, city_names(r))
         headers = {"To": digest.to, "Subject": digest.subject, **digest.headers}
         path = outbox / f"{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}_{slot}_subscriber{sub.id}.txt"
         path.write_text("".join(f"{k}: {v}\n" for k, v in headers.items()) + "\n" + digest.text, encoding="utf-8")
         files.append(path)
         log(f"彙整信（{len(matched)} 個行程）：{path}")
-    return RoundResult(files, source, offers)
+    return files
+
+
+def send_digests(db, r: RoundResult, run_id: int, send, site_base_url: str, now: datetime,
+                 clock: Callable[[], datetime], events: RunEventLogger) -> tuple[int, int]:
+    """步驟 8：每位訂閱者寄一封彙整信，回傳 (寄出, 失敗) 封數。
+
+    每封信產生新的管理 token（D1 只存雜湊）。notifications 在寄信「之前」整封一次寫入、寄送失敗才刪除：
+    同一行程鍵不得重複寄（驗收 12），所以寧可少寄——紀錄寫不進去就不寄；寄出後才中斷也不會在重試時重寄。
+    """
+    offer_ids = run_records.save_offers(db, run_id, r.offers, r.origin_ids, {c: row["id"] for c, row in r.cities.items()})
+    sent = failed = 0
+    for sub, matched in matched_digests(r, load_notifications(db), now):
+        token = run_records.create_manage_token(db, sub.id, _iso(clock()))
+        digest = compose_digest(sub, matched, site_base_url, token, city_names(r))
+        digest_id = run_records.reserve_notifications(
+            db, sub.id, run_id, [(offer_ids[o.trip.key], o.trip.key, o.price) for o in matched], _iso(clock()))
+        try:
+            send(digest.to, digest.subject, digest.text, digest.headers)
+        except Exception as e:  # noqa: BLE001 一封失敗不影響其他訂閱者
+            run_records.release_notifications(db, digest_id)
+            failed += 1
+            events.error("mail_send_failed", f"彙整信寄送失敗：{sub.email} {type(e).__name__}: {e}", "gmail", type(e).__name__)
+            continue
+        sent += 1
+        events.info("digest_sent", f"彙整信已寄出：{sub.email}，{len(matched)} 個行程", "gmail")
+    return sent, failed
+
+
+def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, admin_email: str,
+             clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), log: Callable[[str], None] = print,
+             secrets: tuple[str, ...] = (), monotonic: Callable[[], float] = time.monotonic, kiwi=None) -> int:
+    """正式執行一輪，回傳 exit code（0 成功或已成功而略過、1 失敗）。
+
+    ``db`` 介面同 ``D1HttpRepository``；``send(to, subject, text, headers)`` 同 ``GmailSmtpSender.send``。
+    寫 runs 之前的 D1 錯誤原樣拋出（無處可記錄，由呼叫端印到執行紀錄）。
+    """
+    started = monotonic()
+    slot_date = now.astimezone(TAIPEI).date()
+    prior = run_records.slot_runs(db, slot, slot_date)
+    attempt = health.next_attempt(prior)
+    if health.succeeded(prior):
+        run_id = run_records.record_skipped(db, slot, slot_date, attempt, _iso(now))
+        RunEventLogger(db, run_id, clock, log, secrets).info("run_skipped", f"{slot_date} {slot} 已成功，第 {attempt} 次直接結束")
+        return 0
+
+    run_id = run_records.start_run(db, slot, slot_date, attempt, _iso(now))
+    events = RunEventLogger(db, run_id, clock, log, secrets)
+    events.info("run_started", f"{slot_date} {slot} 第 {attempt} 次開始")  # Log 寫入失敗不會中止本輪（見 RunEventLogger）
+    stats: dict = {"attempt": attempt}
+    error: tuple[str, str, str] | None = None  # (error_code, source, message)
+    source = None  # 掃描完成才知道實際來源；未完成時 runs.source 保留 start_run 寫入的 google
+    try:
+        r = find_offers(db, client, slot, now, clock, log, events, kiwi)
+        source = r.source
+        stats |= r.stats
+        stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
+        if stats["mail_failed"]:
+            error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
+    except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗、D1 失敗等整輪失敗
+        error = (type(e).__name__, error_source(e), f"{type(e).__name__}: {e}")
+        if source is None and error[1] == "kiwi":  # 已改由 Kiwi 掃描但 Kiwi 也失敗
+            source = "kiwi"
+    stats["duration_s"] = round(monotonic() - started, 1)
+    run_records.finish_run(db, run_id, "failed" if error else "success", stats, _iso(clock()), source)
+
+    if error is None:
+        events.info("run_succeeded", f"{slot_date} {slot} 第 {attempt} 次成功，耗時 {stats['duration_s']} 秒，"
+                                     f"彙整信 {stats['mail_sent']} 封")
+    else:
+        code, source, message = error
+        events.error("run_failed", f"{slot_date} {slot} 第 {attempt} 次失敗：{message}", source, code)
+        if health.should_alert(attempt, run_records.slot_runs(db, *health.previous_slot(slot, slot_date))):
+            subject, text = health.compose_failure_alert(slot, slot_date, code, redact(message, secrets))
+            try:
+                send(admin_email, subject, text, {})
+                events.info("failure_alert_sent", f"已寄失敗通知給管理者 {admin_email}", "gmail")
+            except Exception as e:  # noqa: BLE001
+                events.error("failure_alert_failed", f"失敗通知寄送失敗：{type(e).__name__}: {e}", "gmail", type(e).__name__)
+    # 9. 收尾：刪除 90 天前的 Log
+    events.purge(now)
+    return 1 if error else 0
+
+
+def main_real(slot: str) -> int:
+    missing = [k for k in REAL_RUN_ENV if not os.environ.get(k)]
+    if missing:
+        print(f"正式執行缺少環境變數：{', '.join(missing)}", file=sys.stderr)
+        return 2
+    from execution.price_check.integrations.gmail_smtp_sender import GmailSmtpSender
+    from execution.price_check.integrations.google_flights_client import GoogleFlightsClient  # 載入 fli 較慢，用到才載入
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
+    from execution.price_check.repositories.d1_http_repository import D1HttpRepository
+
+    env = os.environ
+    secrets = (env["GMAIL_APP_PASSWORD"], env["CF_API_TOKEN"])
+    sender = GmailSmtpSender(env["GMAIL_USER"], env["GMAIL_APP_PASSWORD"])
+    try:
+        return run_real(D1HttpRepository.from_env(), GoogleFlightsClient(), sender.send, slot, datetime.now(timezone.utc),
+                        env["SITE_BASE_URL"], env["ADMIN_EMAIL"], secrets=secrets, kiwi=KiwiMcpClient())
+    except Exception as e:  # noqa: BLE001 D1 無法寫入 runs／run_events，只能留在 Actions 執行紀錄
+        print(f"查價失敗（無法寫入執行紀錄）：{type(e).__name__}: {redact(str(e), secrets)}", file=sys.stderr)
+        return 1
+    finally:
+        sender.close()
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if not args.dry_run:
-        print("正式執行（寄信、寫正式 D1）尚未實作，屬 Ticket 06；目前只支援 --dry-run", file=sys.stderr)
-        return 2
+        return main_real(args.slot)
     data_root = os.environ.get("PROJECT_DATA_ROOT")
     if not data_root:
         print("試跑需要環境變數 PROJECT_DATA_ROOT（本機 D1 與 outbox 所在）", file=sys.stderr)
@@ -200,13 +364,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         db = LocalD1Repository.from_data_root(data_root, wrangler_database_id())
         print(f"本機 D1：{db.path}")
-        result = run_dry(db, GoogleFlightsClient(), args.slot, datetime.now(timezone.utc),
-                         Path(data_root) / "temporary" / "outbox", os.environ.get("SITE_BASE_URL") or LOCAL_SITE,
-                         kiwi=KiwiMcpClient())
+        files = run_dry(db, GoogleFlightsClient(), args.slot, datetime.now(timezone.utc),
+                        Path(data_root) / "temporary" / "outbox", os.environ.get("SITE_BASE_URL") or LOCAL_SITE,
+                        kiwi=KiwiMcpClient())
     except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗等整輪失敗
         print(f"查價失敗：{type(e).__name__}: {e}（耗時 {time.monotonic() - started:.1f} 秒）", file=sys.stderr)
         return 1
-    print(f"試跑完成：資料來源 {result.source}，彙整信 {len(result.files)} 封，整輪耗時 {time.monotonic() - started:.1f} 秒")
+    print(f"試跑完成：彙整信 {len(files)} 封，整輪耗時 {time.monotonic() - started:.1f} 秒")
     return 0
 
 
