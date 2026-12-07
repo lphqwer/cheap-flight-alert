@@ -15,7 +15,7 @@ export interface ApiResult {
   body: { ok?: boolean; error?: string; message?: string; errors?: FieldError[] };
 }
 
-async function call(path: string, init?: RequestInit): Promise<ApiResult> {
+export async function call(path: string, init?: RequestInit): Promise<ApiResult> {
   const res = await fetch(path, init);
   const body = await res.json().catch(() => ({ error: "bad_response", message: `伺服器回應錯誤（${res.status}）` }));
   return { status: res.status, body };

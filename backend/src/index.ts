@@ -1,4 +1,5 @@
 import * as admin from "./api/admin_api";
+import { deleteManage, getManage, putManage } from "./api/manage_api";
 import { getConfirm, getOptions, postSubscription } from "./api/public_api";
 import { consoleMailSender, gmailSmtpSender, type MailSender } from "./integrations/gmail_smtp_sender";
 
@@ -25,6 +26,9 @@ const routes: Record<string, Handler> = {
   "GET /api/public/options": getOptions,
   "POST /api/subscriptions": postSubscription,
   "GET /api/subscriptions/confirm": getConfirm,
+  "GET /api/manage": getManage,
+  "PUT /api/manage": putManage,
+  "DELETE /api/manage": deleteManage,
   "POST /api/admin/login-link": admin.postLoginLink,
   "GET /api/admin/session": admin.getSession,
   "GET /api/admin/settings": admin.getSettings,

@@ -1,8 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { taiwanDate, validateSubscription, type FieldError } from "../../../shared/subscription_validation";
 import { getOptions, postSubscription, type PublicOptions } from "../api/public_api";
-import DateRangesPicker from "../components/DateRangesPicker";
-import DestinationPicker from "../components/DestinationPicker";
+import ConditionsFields, { conditionsInput, newConditionsForm, validationContext, type ConditionsForm } from "../components/ConditionsFields";
 
 export default function SubscribePage() {
   const [options, setOptions] = useState<PublicOptions | null>(null);
@@ -11,16 +10,7 @@ export default function SubscribePage() {
   const [loadError, setLoadError] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [email, setEmail] = useState("");
-  const [countries, setCountries] = useState<string[]>([]);
-  const [cityIds, setCityIds] = useState<number[]>([]);
-  const [origins, setOrigins] = useState<string[]>([]);
-  const [anyTime, setAnyTime] = useState(false);
-  const [dateRanges, setDateRanges] = useState([{ start: "", end: "" }]);
-  const [minDays, setMinDays] = useState("3");
-  const [maxDays, setMaxDays] = useState("5");
-  const [stops, setStops] = useState<"nonstop" | "one_stop">("nonstop");
-  const [thresholdPct, setThresholdPct] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [form, setForm] = useState<ConditionsForm>(newConditionsForm(0));
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [formMessage, setFormMessage] = useState("");
   const [done, setDone] = useState("");
@@ -31,7 +21,7 @@ export default function SubscribePage() {
       .then((o) => {
         setOptions(o);
         setClockOffset(Date.parse(o.now) - Date.now());
-        setThresholdPct(String(o.threshold.default));
+        setForm(newConditionsForm(o.threshold.default));
       })
       .catch((e: Error) => setLoadError(e.message));
     // 每分鐘重繪：頁面開著跨過午夜時，日期選擇器的可選範圍也會更新
@@ -48,34 +38,13 @@ export default function SubscribePage() {
   const currentToday = () => taiwanDate(new Date(Date.now() + clockOffset));
   const errorOf = (field: string) => errors.find((e) => e.field === field)?.message;
   const err = (field: string) => (errorOf(field) ? <p className="error" role="alert">{errorOf(field)}</p> : null);
-  const int = (s: string) => (s.trim() === "" ? NaN : Number(s));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!options) return;
     setFormMessage("");
-    const input = {
-      inviteCode,
-      email,
-      countries,
-      cityIds,
-      origins,
-      anyTime,
-      dateRanges,
-      stops,
-      minDays: int(minDays),
-      maxDays: int(maxDays),
-      thresholdPct: int(thresholdPct),
-      maxPriceTwd: maxPrice.trim() === "" ? null : int(maxPrice),
-    };
-    // 與 Worker 同一份驗證函式；Worker 仍會再驗一次
-    const v = validateSubscription(input, {
-      today: currentToday(), // 送出當下重新計算，不沿用上一次繪製的值
-      thresholdMin: options.threshold.min,
-      thresholdMax: options.threshold.max,
-      destinations: options.destinations,
-      originIds: options.origins.map((o) => o.id),
-    });
+    // 與 Worker 同一份驗證函式；Worker 仍會再驗一次。today 在送出當下重新計算，不沿用上一次繪製的值
+    const v = validateSubscription({ ...conditionsInput(form), inviteCode, email }, validationContext(options, currentToday()));
     if (!v.ok) {
       setErrors(v.errors);
       setFormMessage("請修正標示的欄位。");
@@ -114,98 +83,7 @@ export default function SubscribePage() {
         </label>
         {err("email")}
 
-        <fieldset>
-          <legend>想去哪裡</legend>
-          <DestinationPicker
-            destinations={options.destinations}
-            countries={countries}
-            cityIds={cityIds}
-            onChange={(c, ids) => {
-              setCountries(c);
-              setCityIds(ids);
-            }}
-          />
-          {err("destinations")}
-        </fieldset>
-
-        <fieldset>
-          <legend>從哪裡出發</legend>
-          {options.origins.map((o) => (
-            <label className="check" key={o.id}>
-              <input
-                type="checkbox"
-                checked={origins.includes(o.id)}
-                onChange={(e) => setOrigins(e.target.checked ? [...origins, o.id] : origins.filter((x) => x !== o.id))}
-              />
-              {o.name}
-            </label>
-          ))}
-          <p className="hint">勾兩個以上時，也會找「A 出 B 回」的行程。</p>
-          {err("origins")}
-        </fieldset>
-
-        <fieldset>
-          <legend>有空的日期</legend>
-          <DateRangesPicker
-            today={currentToday()}
-            anyTime={anyTime}
-            ranges={dateRanges}
-            onChange={(a, r) => {
-              setAnyTime(a);
-              setDateRanges(r);
-            }}
-          />
-          {err("dateRanges")}
-        </fieldset>
-
-        <fieldset>
-          <legend>想玩幾天</legend>
-          <div className="range">
-            <input type="number" inputMode="numeric" min={1} max={30} aria-label="最少天數" value={minDays} onChange={(e) => setMinDays(e.target.value)} />
-            <span>到</span>
-            <input type="number" inputMode="numeric" min={1} max={30} aria-label="最多天數" value={maxDays} onChange={(e) => setMaxDays(e.target.value)} />
-            <span>天</span>
-          </div>
-          {err("days")}
-        </fieldset>
-
-        <fieldset>
-          <legend>轉機</legend>
-          <label className="check">
-            <input type="radio" name="stops" checked={stops === "nonstop"} onChange={() => setStops("nonstop")} />
-            只要直飛
-          </label>
-          <label className="check">
-            <input type="radio" name="stops" checked={stops === "one_stop"} onChange={() => setStops("one_stop")} />
-            最多轉機 1 次（含直飛）
-          </label>
-          {err("stops")}
-        </fieldset>
-
-        <fieldset>
-          <legend>多便宜才通知</legend>
-          <div className="range">
-            <span>比一般價格便宜</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={options.threshold.min}
-              max={options.threshold.max}
-              aria-label="便宜門檻（%）"
-              value={thresholdPct}
-              onChange={(e) => setThresholdPct(e.target.value)}
-            />
-            <span>
-              % 以上（可設 {options.threshold.min}–{options.threshold.max}）
-            </span>
-          </div>
-          {err("thresholdPct")}
-          <label className="field">
-            價格上限（新台幣，選填，留空＝不限）
-            <input type="number" inputMode="numeric" min={1} value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} />
-          </label>
-          {err("maxPriceTwd")}
-        </fieldset>
+        <ConditionsFields options={options} today={currentToday()} form={form} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} errors={errors} />
 
         {formMessage && <p className="error" role="alert">{formMessage}</p>}
         <button type="submit" disabled={sending}>
