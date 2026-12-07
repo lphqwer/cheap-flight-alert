@@ -115,8 +115,13 @@ class RoundResult:
     stats: dict
 
 
-def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], datetime], log: Callable[[str], None]) -> RoundResult:
-    """步驟 1–6：整理航段、掃描並儲存價格表、組合、一般價格、候選、即時確認。``client`` 介面同 ``GoogleFlightsClient``。"""
+def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], datetime], log: Callable[[str], None],
+                events: RunEventLogger | None = None) -> RoundResult:
+    """步驟 1–6：整理航段、掃描並儲存價格表、組合、一般價格、候選、即時確認。``client`` 介面同 ``GoogleFlightsClient``。
+
+    ``events``：正式執行時傳入，外部服務的非致命失敗寫入 run_events；試跑為 None（只印出）。
+    掃描失敗的例外標上 ``source = "google"`` 後原樣拋出（來源由呼叫邊界決定，不靠底層例外的模組名）。
+    """
     today = now.astimezone(TAIPEI).date()
     destinations, cities = load_destinations(db)
     origin_ids = {r["airport_codes"]: r["id"] for r in db.query("SELECT id, airport_codes FROM origins")}
@@ -135,7 +140,11 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     calendars = {}
     for leg in legs:
         ends = (leg.origin, airports(leg.city))
-        calendars[leg] = client.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+        try:
+            calendars[leg] = client.scan(*(ends if leg.direction == "outbound" else ends[::-1]), leg.stops, today, end)
+        except Exception as e:
+            e.source = "google"  # run_event_logger.error_source 讀取
+            raise
         save_calendar(db, leg, calendars[leg], origin_ids, cities, today, _iso(now))
 
     # 3–5. 組合、一般價格、候選
@@ -145,18 +154,25 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     log(f"組合行程 {len(trips)} 個，一般價格 {len(typical)} 組，候選 {len(candidates)} 個")
 
     # 6. 即時確認
+    quote_errors: list[tuple[str, Exception]] = []
+
     def quote(trip: RoundTrip):
         t = trip.trip_type
         try:
             return client.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
         except Exception as e:  # noqa: BLE001 單一候選確認失敗＝確認不到，不寄
-            log(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}")
+            quote_errors.append((trip.key, e))
+            log(redact(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}"))
             return None
 
     offers = confirm_candidates(candidates, quote, clock)
     log(f"即時確認後保留 {len(offers)} 個")
+    if quote_errors and events:  # 彙總成一筆，避免候選全失敗時寫 100 筆耗用 D1 寫入額度
+        key, first = quote_errors[0]
+        events.warning("quote_failed", f"即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選（視為查不到）；"
+                                       f"第一筆 {key} {type(first).__name__}: {first}", "google", type(first).__name__)
     stats = {"subscribers": len(subs), "legs": len(legs), "scan_months": months, "trips": len(trips),
-             "candidates": len(candidates), "offers": len(offers)}
+             "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors)}
     return RoundResult(subs, destinations, cities, origin_ids, offers, stats)
 
 
@@ -193,21 +209,23 @@ def send_digests(db, r: RoundResult, run_id: int, send, site_base_url: str, now:
                  clock: Callable[[], datetime], events: RunEventLogger) -> tuple[int, int]:
     """步驟 8：每位訂閱者寄一封彙整信，回傳 (寄出, 失敗) 封數。
 
-    每封信產生新的管理 token（D1 只存雜湊）；寄出後才寫 notifications，寄送失敗的下一輪（含重試）會再寄。
+    每封信產生新的管理 token（D1 只存雜湊）。notifications 在寄信「之前」整封一次寫入、寄送失敗才刪除：
+    同一行程鍵不得重複寄（驗收 12），所以寧可少寄——紀錄寫不進去就不寄；寄出後才中斷也不會在重試時重寄。
     """
     offer_ids = run_records.save_offers(db, run_id, r.offers, r.origin_ids, {c: row["id"] for c, row in r.cities.items()})
     sent = failed = 0
     for sub, matched in matched_digests(r, load_notifications(db), now):
         token = run_records.create_manage_token(db, sub.id, _iso(clock()))
         digest = compose_digest(sub, matched, site_base_url, token, city_names(r))
+        digest_id = run_records.reserve_notifications(
+            db, sub.id, run_id, [(offer_ids[o.trip.key], o.trip.key, o.price) for o in matched], _iso(clock()))
         try:
             send(digest.to, digest.subject, digest.text, digest.headers)
         except Exception as e:  # noqa: BLE001 一封失敗不影響其他訂閱者
+            run_records.release_notifications(db, digest_id)
             failed += 1
             events.error("mail_send_failed", f"彙整信寄送失敗：{sub.email} {type(e).__name__}: {e}", "gmail", type(e).__name__)
             continue
-        run_records.save_notifications(db, sub.id, run_id, [(offer_ids[o.trip.key], o.trip.key, o.price) for o in matched],
-                                       _iso(clock()))
         sent += 1
         events.info("digest_sent", f"彙整信已寄出：{sub.email}，{len(matched)} 個行程", "gmail")
     return sent, failed
@@ -232,11 +250,11 @@ def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, adm
 
     run_id = run_records.start_run(db, slot, slot_date, attempt, _iso(now))
     events = RunEventLogger(db, run_id, clock, log, secrets)
-    events.info("run_started", f"{slot_date} {slot} 第 {attempt} 次開始")
+    events.info("run_started", f"{slot_date} {slot} 第 {attempt} 次開始")  # Log 寫入失敗不會中止本輪（見 RunEventLogger）
     stats: dict = {"attempt": attempt}
     error: tuple[str, str, str] | None = None  # (error_code, source, message)
     try:
-        r = find_offers(db, client, slot, now, clock, log)
+        r = find_offers(db, client, slot, now, clock, log, events)
         stats |= r.stats
         stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
         if stats["mail_failed"]:

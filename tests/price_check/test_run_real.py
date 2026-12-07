@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from execution.price_check.integrations.google_flights_client import Quote
+from execution.price_check.repositories.d1_http_repository import D1Error
 from execution.price_check.run_price_check import run_real
 from tests.price_check.test_run_price_check import NOW, QUOTES, SITE, FakeClient, db  # noqa: F401 db 是 fixture
 
@@ -30,6 +31,19 @@ class BlockedClient(FakeClient):
     def scan(self, *args):
         self.queries.append(("scan", *args))
         raise RuntimeError("Google blocked request for friend@example.com token=leaked secret-app-pw")
+
+
+class FailOnce:
+    """包住 db：第一個以 ``prefix`` 開頭的 SQL 拋 D1Error（模擬 D1 HTTP API 單次失敗），其餘照常。"""
+
+    def __init__(self, db, prefix):
+        self.db, self.prefix, self.tripped = db, prefix, False
+
+    def query(self, sql, params=None):
+        if not self.tripped and sql.startswith(self.prefix):
+            self.tripped = True
+            raise D1Error("D1 HTTP 500: internal error")
+        return self.db.query(sql, params)
 
 
 def real(db, send, slot="morning", now=NOW, client=None, **kw):
@@ -138,6 +152,7 @@ def test_alerts_admin_when_main_and_retry_fail_after_a_failed_previous_slot(db):
     ev = events(db)
     failed = [e for e in ev if e["event"] == "run_failed"]
     assert len(failed) == 2 and all(e["level"] == "ERROR" and e["error_code"] == "RuntimeError" for e in failed)
+    assert all(e["source"] == "google" for e in failed)  # 掃描邊界標示來源，與底層例外類別無關
     assert [e["event"] for e in ev][-1] == "failure_alert_sent"
     text = json.dumps(ev, ensure_ascii=False)
     assert "fr***@example.com" in text and "ow***@example.com" in text
@@ -179,8 +194,76 @@ def test_purges_run_events_older_than_90_days(db):
     assert [e["timestamp"] for e in db.query("SELECT timestamp FROM run_events WHERE event = 'old'")] == ["2026-09-08T01:17:00Z"]
 
 
+def test_notification_write_failure_never_causes_a_duplicate_digest(db):
+    # B-1：紀錄寫不進去就不寄；重試只寄一次
+    send = FakeSender()
+    assert real(FailOnce(db, "INSERT INTO notifications"), send) == 1
+    assert send.sent == [] and db.query("SELECT * FROM notifications") == []
+    assert [e["source"] for e in events(db) if e["event"] == "run_failed"] == ["d1"]
+    assert real(db, send, now=NOW + timedelta(minutes=30)) == 0
+    assert len(send.sent) == 1 and len(db.query("SELECT * FROM notifications")) == 1
+    assert real(db, send, "evening", NOW + timedelta(hours=10)) == 0
+    assert len(send.sent) == 1  # 同一行程鍵不再寄
+
+
+def test_one_digest_writes_all_its_offers_in_one_statement(db):
+    two = {**QUOTES, date(2027, 1, 15): Quote(7600, ("BR",), 0, "round_trip", "https://g/15")}
+    calls = []
+
+    class Spy:
+        def query(self, sql, params=None):
+            calls.append(sql)
+            return db.query(sql, params)
+
+    send = FakeSender()
+    assert real(Spy(), send, client=FakeClient(two)) == 0
+    rows = db.query("SELECT digest_id, itinerary_key, price_twd, sent_at FROM notifications ORDER BY itinerary_key")
+    assert [(r["itinerary_key"].split("|")[3], r["price_twd"]) for r in rows] == [("2027-01-10", 7500), ("2027-01-15", 7600)]
+    assert len({r["digest_id"] for r in rows}) == 1 and len({r["sent_at"] for r in rows}) == 1
+    assert sum(sql.startswith("INSERT INTO notifications") for sql in calls) == 1
+
+
+def test_run_event_write_failure_does_not_abort_the_run(db):
+    # B-3：run_started 寫入失敗，本輪仍照常查價、寄信、正確收尾
+    send = FakeSender()
+    assert real(FailOnce(db, "INSERT INTO run_events"), send) == 0
+    assert len(send.sent) == 1
+    assert [r["status"] for r in db.query("SELECT status FROM runs")] == ["success"]
+    assert [e["event"] for e in events(db)] == ["digest_sent", "run_succeeded"]
+
+
+def test_run_event_write_failure_still_allows_failure_alert(db):
+    _insert_runs(db, "evening", "2026-12-06", ["failed", "failed"])
+    send = FakeSender()
+    real(db, send, client=BlockedClient({}))
+    assert real(FailOnce(db, "INSERT INTO run_events"), send, now=NOW + timedelta(minutes=30), client=BlockedClient({})) == 1
+    assert [m["to"] for m in send.sent] == [ADMIN]
+    assert [r["status"] for r in db.query("SELECT status FROM runs ORDER BY id")][-2:] == ["failed", "failed"]
+
+
+def test_quote_failures_are_logged_once_per_run_to_run_events(db):
+    # A-1：即時確認失敗彙總成一筆 WARNING（source google），訊息經遮罩
+    class Flaky(FakeClient):
+        def quote(self, *args):
+            self.queries.append(("quote", *args))
+            raise RuntimeError("429 Too Many Requests for friend@example.com token=leaked")
+
+    assert real(db, FakeSender(), client=Flaky({})) == 0
+    warn = [e for e in events(db) if e["event"] == "quote_failed"]
+    assert len(warn) == 1  # 3 個候選全失敗也只寫一筆
+    w = warn[0]
+    assert (w["level"], w["source"], w["error_code"]) == ("WARNING", "google", "RuntimeError")
+    assert "即時確認失敗 3/3 個候選" in w["message"] and "fr***@example.com" in w["message"]
+    assert "friend@" not in w["message"] and "leaked" not in w["message"]
+    assert json.loads(db.query("SELECT stats_json FROM runs")[0]["stats_json"])["quote_failed"] == 3
+
+
 def test_workflow_schedules_main_and_retry_runs_in_utc():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.findall(r'cron: "([^"]+)"', text) == ["17 1 * * *", "47 1 * * *", "17 11 * * *", "47 11 * * *"]
-    assert "github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *') && 'morning' || 'evening'" in text
-    assert "--slot \"$SLOT\"" in text and "--dry-run" not in text and "cancel-in-progress: false" in text
+    slot = ("inputs.slot || ((github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *')"
+            " && 'morning' || 'evening')")
+    assert f"SLOT: ${{{{ {slot} }}}}" in text
+    # B-2：同一 slot 一組（主排程、重試、同 slot 手動執行不並行），不同 slot 互不取代
+    assert f"group: price-check-${{{{ {slot} }}}}" in text and "cancel-in-progress: false" in text
+    assert "--slot \"$SLOT\"" in text and "--dry-run" not in text

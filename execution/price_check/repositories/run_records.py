@@ -57,10 +57,19 @@ def create_manage_token(db, subscriber_id: int, created_at: str) -> str:
     return token
 
 
-def save_notifications(db, subscriber_id: int, run_id: int, items: Iterable[tuple[int, str, int]], sent_at: str) -> str:
-    """一封彙整信的每個行程一列，共用 digest_id 與 sent_at（每日封數以此計）。``items``：(offer_id, 行程鍵, 價格)。"""
+def reserve_notifications(db, subscriber_id: int, run_id: int, items: Iterable[tuple[int, str, int]], sent_at: str) -> str:
+    """寄信前先寫好整封彙整信的紀錄，回傳 digest_id。``items``：(offer_id, 行程鍵, 價格)。
+
+    每個行程一列，共用 digest_id 與 sent_at（每日封數以此計）。以單一陳述式（json_each 展開）寫入，
+    整封信全有或全無，也不受 D1 每個陳述式最多 100 個綁定參數的限制。
+    """
     digest_id = uuid.uuid4().hex
-    for offer_id, key, price in items:
-        db.query("INSERT INTO notifications (subscriber_id, digest_id, run_id, offer_id, itinerary_key, price_twd, sent_at)"
-                 " VALUES (?, ?, ?, ?, ?, ?, ?)", [subscriber_id, digest_id, run_id, offer_id, key, price, sent_at])
+    db.query("INSERT INTO notifications (subscriber_id, digest_id, run_id, offer_id, itinerary_key, price_twd, sent_at)"
+             " SELECT ?, ?, ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), ?"
+             " FROM json_each(?)", [subscriber_id, digest_id, run_id, sent_at, json.dumps([list(i) for i in items])])
     return digest_id
+
+
+def release_notifications(db, digest_id: str) -> None:
+    """寄送失敗時刪除預先寫入的紀錄，下一輪（含重試）會再寄。"""
+    db.query("DELETE FROM notifications WHERE digest_id = ?", [digest_id])

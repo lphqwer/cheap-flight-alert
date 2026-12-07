@@ -2,7 +2,7 @@
 
 每則訊息寫入前一律經 ``redact``：email 遮罩成 ``le***@gmail.com``、連結中的 ``token=`` 值換成 ``***``、
 傳入的機密值（Gmail 應用程式密碼、Cloudflare API token）換成 ``***``，並截斷長度（不存完整外部回應）。
-同一則訊息也印到 stdout（GitHub Actions 執行紀錄）。
+同一則訊息也印到 stdout（GitHub Actions 執行紀錄）；寫入 D1 失敗時只印出、不拋出，不中止查價。
 """
 
 import re
@@ -29,13 +29,12 @@ def redact(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 def error_source(e: BaseException) -> str:
-    """外部服務失敗的來源，供 ``run_events.source``。"""
-    module = type(e).__module__
+    """外部服務失敗的來源，供 ``run_events.source``。呼叫外部服務的邊界可在例外上標 ``source``（例如掃描標 google）。"""
+    if getattr(e, "source", None):
+        return e.source
     if isinstance(e, D1Error):
         return "d1"
-    if module.startswith("fli"):
-        return "google"
-    if module.startswith("smtplib"):
+    if type(e).__module__.startswith("smtplib"):
         return "gmail"
     return "price_check"
 
@@ -48,15 +47,24 @@ class RunEventLogger:
 
     def _write(self, level: str, event: str, message: str, source: str, error_code: str | None) -> None:
         message = redact(message, self._secrets)
-        self._db.query("INSERT INTO run_events (timestamp, level, event, source, message, error_code, run_id)"
-                       " VALUES (?, ?, ?, ?, ?, ?, ?)", [_iso(self._clock()), level, event, source, message, error_code, self._run_id])
         self._echo(f"[{level}] {event}（{source}）：{message}")
+        try:
+            self._db.query("INSERT INTO run_events (timestamp, level, event, source, message, error_code, run_id)"
+                           " VALUES (?, ?, ?, ?, ?, ?, ?)", [_iso(self._clock()), level, event, source, message, error_code, self._run_id])
+        except Exception as e:  # noqa: BLE001 Log 寫不進 D1 不能中止查價或收尾；只留在 Actions 執行紀錄
+            self._echo(f"[ERROR] run_events 寫入失敗：{type(e).__name__}: {redact(str(e), self._secrets)}")
 
     def info(self, event: str, message: str, source: str = "price_check") -> None:
         self._write("INFO", event, message, source, None)
+
+    def warning(self, event: str, message: str, source: str = "price_check", error_code: str | None = None) -> None:
+        self._write("WARNING", event, message, source, error_code)
 
     def error(self, event: str, message: str, source: str = "price_check", error_code: str | None = None) -> None:
         self._write("ERROR", event, message, source, error_code)
 
     def purge(self, now: datetime) -> None:
-        self._db.query("DELETE FROM run_events WHERE timestamp < ?", [_iso(now - timedelta(days=RETENTION_DAYS))])
+        try:
+            self._db.query("DELETE FROM run_events WHERE timestamp < ?", [_iso(now - timedelta(days=RETENTION_DAYS))])
+        except Exception as e:  # noqa: BLE001 下一輪會再清
+            self._echo(f"[ERROR] run_events 清除失敗：{type(e).__name__}: {redact(str(e), self._secrets)}")

@@ -20,9 +20,11 @@ on:
 permissions:
   contents: read
 
-# 排程延遲時，重試會排在主排程之後執行（不並行、不取消），開始後看到已成功就直接結束
+# 同一時段（slot）的執行不並行：GitHub 每個 group 最多 1 個執行中＋1 個等待中，新的等待者會取代舊的。
+# 依 slot 分組：等待中的重試若被同 slot 的手動執行取代，那次手動執行就做重試該做的事。誰先誰後都不影響正確性——
+# 程式開始時依 runs 表決定第幾次嘗試、已成功則直接結束，不依排隊順序或觸發方式辨識主排程／重試。
 concurrency:
-  group: price-check
+  group: price-check-${{ inputs.slot || ((github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *') && 'morning' || 'evening') }}
   cancel-in-progress: false
 
 jobs:
