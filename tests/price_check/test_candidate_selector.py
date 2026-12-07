@@ -41,7 +41,7 @@ def test_threshold_is_lowest_among_watchers_only(make_sub, destinations):
     trips = [trip(1, 7500), trip(2, 8000), trip(3, 8500)]  # 便宜 25%、20%、15%
     typical = {typical_key(trips[0]): 10000}
     cands = select_candidates(trips, typical, subs, destinations)
-    assert [c.trip.price for c in cands] == [7500, 8000]
+    assert [(c.trip.price, c.min_threshold_pct) for c in cands] == [(7500, 20), (8000, 20)]  # 即時確認沿用此門檻
 
 
 def test_trip_outside_every_watchers_day_range_is_not_a_candidate(make_sub, destinations):

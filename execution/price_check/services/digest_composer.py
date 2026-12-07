@@ -15,7 +15,7 @@
   未提供 ``List-Unsubscribe-Post`` one-click：頁面是 GET，不接受 POST 取消。
 
 每個行程列出：路線、去回日期與天數、航空公司、直飛或轉機次數、價格、一般價格、便宜 %、票種、
-Google Flights 連結、確認時間（台灣時間）；有 Kiwi 結果時附 Kiwi 價格與連結；兩張單程註明需分別訂購；
+Google Flights 連結（兩張單程時去回各一）、確認時間（台灣時間）；有 Kiwi 結果時附 Kiwi 價格與連結；兩張單程註明需分別訂購；
 自行轉機加警告；任一航空公司代碼屬於 ``LOW_COST_CARRIERS`` 時提醒可能不含托運行李。
 """
 
@@ -69,8 +69,11 @@ def _offer_lines(i: int, o: ConfirmedOffer) -> list[str]:
         f"   航空公司：{'、'.join(o.airlines)}｜{'直飛' if o.stops == 0 else f'轉機 {o.stops} 次'}",
         f"   價格：NT${o.price:,}（一般價格 NT${o.typical_price:,.0f}，便宜 {int(o.discount_pct)}%）",
         f"   票種：{'兩張單程（需分別訂購）' if o.ticket_type == 'two_one_way' else '來回票'}",
-        f"   Google Flights：{o.google_url}",
     ]
+    if o.google_return_url:
+        lines += [f"   Google Flights（去程）：{o.google_url}", f"   Google Flights（回程）：{o.google_return_url}"]
+    else:
+        lines.append(f"   Google Flights：{o.google_url}")
     if o.kiwi_price is not None and o.kiwi_url:
         lines.append(f"   Kiwi：NT${o.kiwi_price:,}　{o.kiwi_url}")
     lines.append(f"   確認時間：{o.confirmed_at.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台灣時間）")

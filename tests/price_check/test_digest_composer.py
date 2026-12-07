@@ -54,3 +54,9 @@ def test_lcc_note_only_for_low_cost_carriers(make_sub):
 def test_empty_offers_rejected(make_sub):
     with pytest.raises(ValueError):
         compose_digest(make_sub(), [], BASE, "t")
+
+
+def test_two_one_way_tickets_list_a_google_link_for_each(make_sub):
+    o = offer(7000, 10000, ticket_type="two_one_way", google_url="https://g/out", google_return_url="https://g/back")
+    text = compose_digest(make_sub(), [o], BASE, "t").text
+    assert "Google Flights（去程）：https://g/out" in text and "Google Flights（回程）：https://g/back" in text
