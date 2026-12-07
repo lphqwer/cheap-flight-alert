@@ -196,6 +196,10 @@ describe("後台登入", () => {
     ["POST", "/api/admin/subscribers/1/disable"],
     ["GET", "/api/admin/destinations"],
     ["PUT", "/api/admin/destinations"],
+    ["GET", "/api/admin/runs"],
+    ["GET", "/api/admin/notifications"],
+    ["GET", "/api/admin/price-trends"],
+    ["GET", "/api/admin/price-trends?direction=outbound&originId=taipei&destinationId=1&stops=nonstop"],
   ])("未登入或 cookie 錯誤：%s %s → 401", async (method, path) => {
     const body = method === "GET" ? undefined : {};
     expect((await call(method, path, body)).status).toBe(401);
@@ -371,5 +375,129 @@ describe("目的地", () => {
     expect((await call("PUT", "/api/admin/destinations", { destinations: list }, cookie)).status).toBe(400);
     expect(await getList(cookie)).toHaveLength(47);
     expect((await getList(cookie))[0].airportCodes).toBe("NRT,HND");
+  });
+});
+
+// Ticket 09：以下資料表由查價程式寫入，測試直接插入模擬資料
+describe("監控頁", () => {
+  const TYO = 1; // 種子資料第一個城市：東京
+  const OSA = 2;
+
+  beforeEach(async () => {
+    await env.DB.batch(
+      ["notifications", "confirmed_offers", "run_events", "runs", "leg_calendars_daily"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+    );
+  });
+
+  const insertRun = (id: number, slot: string, slotDate: string, attempt: number, status: string, startedAt: string, finishedAt: string | null) =>
+    env.DB.prepare("INSERT INTO runs (id, slot, slot_date, attempt, status, source, started_at, finished_at) VALUES (?, ?, ?, ?, ?, 'google', ?, ?)")
+      .bind(id, slot, slotDate, attempt, status, startedAt, finishedAt)
+      .run();
+
+  it("查價狀態：最後一次成功時間，與各時段每次嘗試的結果（新到舊）", async () => {
+    await insertRun(1, "morning", "2026-12-03", 1, "success", "2026-12-03T01:17:00Z", "2026-12-03T01:40:00Z");
+    await insertRun(2, "evening", "2026-12-03", 1, "failed", "2026-12-03T11:17:00Z", "2026-12-03T11:20:00Z");
+    await insertRun(3, "evening", "2026-12-03", 2, "success", "2026-12-03T11:47:00Z", "2026-12-03T12:05:00Z");
+    await insertRun(4, "morning", "2026-12-04", 1, "failed", "2026-12-04T01:17:00Z", "2026-12-04T01:19:00Z");
+    await insertRun(5, "morning", "2026-12-04", 2, "running", "2026-12-04T01:47:00Z", null);
+    const res = await call("GET", "/api/admin/runs", undefined, await login());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = await res.json<any>();
+    expect(body.lastSuccessAt).toBe("2026-12-03T12:05:00Z");
+    expect(body.runs.map((r: any) => r.id)).toEqual([5, 4, 3, 2, 1]);
+    expect(body.runs[2]).toEqual({
+      id: 3,
+      slot: "evening",
+      slotDate: "2026-12-03",
+      attempt: 2,
+      status: "success",
+      source: "google",
+      startedAt: "2026-12-03T11:47:00Z",
+      finishedAt: "2026-12-03T12:05:00Z",
+    });
+  });
+
+  it("查價狀態：從未成功時 lastSuccessAt 為 null", async () => {
+    await insertRun(1, "morning", "2026-12-04", 1, "failed", "2026-12-04T01:17:00Z", "2026-12-04T01:19:00Z");
+    const body = await (await call("GET", "/api/admin/runs", undefined, await login())).json<any>();
+    expect(body.lastSuccessAt).toBeNull();
+    expect(body.runs).toHaveLength(1);
+  });
+
+  it("寄信紀錄：收件者、行程、價格、時間（新到舊）；沒有對應確認行程時仍有行程鍵", async () => {
+    const sub = await addSubscriber("reader@example.com", "active");
+    await insertRun(1, "morning", "2026-12-04", 1, "success", "2026-12-04T01:17:00Z", "2026-12-04T01:40:00Z");
+    await env.DB.prepare(
+      `INSERT INTO confirmed_offers (id, run_id, itinerary_key, origin_id, destination_id, return_origin_id, depart_date, return_date, stops,
+         price_twd, typical_price_twd, discount_pct, airlines, ticket_type, confirmed_at)
+       VALUES (10, 1, 'taipei|TYO|kaohsiung|2027-01-10|2027-01-15|nonstop', 'taipei', ?, 'kaohsiung', '2027-01-10', '2027-01-15', 'nonstop',
+         8000, 12000, 33.3, '長榮航空', 'round_trip', '2026-12-04T01:30:00Z')`,
+    )
+      .bind(TYO)
+      .run();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO notifications (subscriber_id, digest_id, run_id, offer_id, itinerary_key, price_twd, sent_at) VALUES (?, 'd1', 1, 10, 'taipei|TYO|kaohsiung|2027-01-10|2027-01-15|nonstop', 8000, '2026-12-04T01:35:00Z')",
+      ).bind(sub),
+      env.DB.prepare(
+        "INSERT INTO notifications (subscriber_id, digest_id, run_id, offer_id, itinerary_key, price_twd, sent_at) VALUES (?, 'd0', NULL, NULL, 'taipei|OSA|taipei|2027-02-01|2027-02-05|one_stop', 6500, '2026-12-03T11:30:00Z')",
+      ).bind(sub),
+    ]);
+    const res = await call("GET", "/api/admin/notifications", undefined, await login());
+    expect(res.status).toBe(200);
+    const { notifications } = await res.json<any>();
+    expect(notifications).toHaveLength(2);
+    expect(notifications[0]).toMatchObject({
+      email: "reader@example.com",
+      itineraryKey: "taipei|TYO|kaohsiung|2027-01-10|2027-01-15|nonstop",
+      originName: "台北",
+      cityName: "東京",
+      returnOriginName: "高雄",
+      departDate: "2027-01-10",
+      returnDate: "2027-01-15",
+      stops: "nonstop",
+      priceTwd: 8000,
+      sentAt: "2026-12-04T01:35:00Z",
+    });
+    expect(notifications[1]).toMatchObject({ email: "reader@example.com", itineraryKey: "taipei|OSA|taipei|2027-02-01|2027-02-05|one_stop", cityName: null, priceTwd: 6500 });
+  });
+
+  const insertDaily = (scanDate: string, destinationId: number, stops: string, prices: Record<string, number>, direction = "outbound") =>
+    env.DB.prepare(
+      "INSERT INTO leg_calendars_daily (scan_date, direction, origin_id, destination_id, stops, source, prices_json, scanned_at) VALUES (?, ?, 'taipei', ?, ?, 'google', ?, ?)",
+    )
+      .bind(scanDate, direction, destinationId, stops, JSON.stringify(prices), `${scanDate}T01:20:00Z`)
+      .run();
+
+  it("價格走勢：列出有歷史的航線；選擇航線後回傳每個掃描日整年日曆的最低價（舊到新）", async () => {
+    await insertDaily("2026-12-02", TYO, "nonstop", { "2027-01-10": 5200, "2027-01-11": 4800 });
+    await insertDaily("2026-12-01", TYO, "nonstop", { "2027-01-10": 5000, "2027-01-11": 5100 });
+    await insertDaily("2026-12-03", TYO, "nonstop", {});
+    await insertDaily("2026-12-02", TYO, "nonstop", { "2027-01-10": 3000 }, "return");
+    await insertDaily("2026-12-02", OSA, "one_stop", { "2027-01-10": 1000 });
+    const cookie = await login();
+
+    const list = await call("GET", "/api/admin/price-trends", undefined, cookie);
+    expect(list.status).toBe(200);
+    expect((await list.json<any>()).routes).toEqual([
+      { direction: "outbound", originId: "taipei", originName: "台北", destinationId: TYO, cityName: "東京", stops: "nonstop" },
+      { direction: "return", originId: "taipei", originName: "台北", destinationId: TYO, cityName: "東京", stops: "nonstop" },
+      { direction: "outbound", originId: "taipei", originName: "台北", destinationId: OSA, cityName: "大阪", stops: "one_stop" },
+    ]);
+
+    const res = await call("GET", `/api/admin/price-trends?direction=outbound&originId=taipei&destinationId=${TYO}&stops=nonstop`, undefined, cookie);
+    expect(res.status).toBe(200);
+    expect((await res.json<any>()).points).toEqual([
+      { scanDate: "2026-12-01", minPriceTwd: 5000 },
+      { scanDate: "2026-12-02", minPriceTwd: 4800 },
+      { scanDate: "2026-12-03", minPriceTwd: null },
+    ]);
+  });
+
+  it("價格走勢：航線參數不完整或不合法 → 400", async () => {
+    const cookie = await login();
+    expect((await call("GET", "/api/admin/price-trends?direction=outbound&originId=taipei", undefined, cookie)).status).toBe(400);
+    expect((await call("GET", "/api/admin/price-trends?direction=up&originId=taipei&destinationId=1&stops=nonstop", undefined, cookie)).status).toBe(400);
   });
 });

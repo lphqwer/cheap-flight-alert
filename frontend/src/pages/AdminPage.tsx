@@ -1,19 +1,32 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import "../styles/admin.css";
 import { newDestinationError } from "../../../shared/destination_validation";
-import { adminCall, type AdminDestination, type AdminResult, type AdminSettings, type AdminSubscriber } from "../api/admin_api";
+import {
+  adminCall,
+  type AdminDestination,
+  type AdminNotification,
+  type AdminResult,
+  type AdminRun,
+  type AdminSettings,
+  type AdminSubscriber,
+  type TrendPoint,
+  type TrendRoute,
+} from "../api/admin_api";
 
 type Api = <T = object>(method: string, path: string, body?: unknown) => Promise<AdminResult<T>>;
 interface SectionProps {
   api: Api;
 }
 
-// 後台各功能；Ticket 09 在此加入查價狀態、寄信紀錄、價格走勢
+// 後台各功能
 const SECTIONS: { key: string; label: string; Component: (p: SectionProps) => ReactNode }[] = [
   { key: "settings", label: "設定", Component: SettingsSection },
   { key: "invite", label: "邀請碼", Component: InviteCodeSection },
   { key: "subscribers", label: "訂閱者", Component: SubscribersSection },
   { key: "destinations", label: "目的地", Component: DestinationsSection },
+  { key: "runs", label: "查價狀態", Component: RunsSection },
+  { key: "notifications", label: "寄信紀錄", Component: NotificationsSection },
+  { key: "trends", label: "價格走勢", Component: TrendsSection },
 ];
 
 // 登入連結只能用一次：同一 token 只呼叫一次 API（StrictMode 開發模式會重跑 effect）
@@ -399,5 +412,159 @@ function DestinationsSection({ api }: SectionProps) {
         </fieldset>
       </form>
     </div>
+  );
+}
+
+/** UTC ISO 時間 → 台灣時間「2026/12/04 09:17」 */
+const twTime = (iso: string) =>
+  new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+const SLOT_LABEL: Record<AdminRun["slot"], string> = { morning: "早上 9:17", evening: "晚上 19:17" };
+const RUN_STATUS_LABEL: Record<AdminRun["status"], string> = { running: "執行中", success: "成功", failed: "失敗", skipped: "略過" };
+const STOPS_LABEL = { nonstop: "直飛", one_stop: "最多 1 次轉機" };
+
+function RunsSection({ api }: SectionProps) {
+  const [data, setData] = useState<{ lastSuccessAt: string | null; runs: AdminRun[] } | null>(null);
+  const { error, load } = useLoad<{ lastSuccessAt: string | null; runs: AdminRun[] }>(api, "runs", setData);
+  if (!data) return <Loading error={error} retry={load} />;
+
+  // 依時段分組（新到舊），組內依嘗試次數排列：第 1 次＝主排程，之後＝重試
+  const slots = new Map<string, AdminRun[]>();
+  for (const r of data.runs) slots.set(`${r.slotDate} ${r.slot}`, [...(slots.get(`${r.slotDate} ${r.slot}`) ?? []), r]);
+  return (
+    <div className="admin-section">
+      <p>
+        最後一次成功：<strong>{data.lastSuccessAt ? twTime(data.lastSuccessAt) : "尚無"}</strong>
+      </p>
+      {slots.size === 0 ? (
+        <p className="hint">還沒有查價紀錄。</p>
+      ) : (
+        <ul className="admin-list">
+          {[...slots.values()].map((runs) => (
+            <li key={runs[0].id}>
+              <span>
+                {runs[0].slotDate} {SLOT_LABEL[runs[0].slot]}
+              </span>
+              <span className="hint">
+                {[...runs]
+                  .sort((a, b) => a.attempt - b.attempt)
+                  .map((r) => `${r.attempt === 1 ? "主排程" : `重試${r.attempt > 2 ? r.attempt - 1 : ""}`} ${RUN_STATUS_LABEL[r.status]}${r.source ? `（${r.source}）` : ""}`)
+                  .join(" → ")}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function itineraryText(n: AdminNotification): string {
+  if (!n.cityName) return n.itineraryKey.split("|").join(" ｜ "); // 沒有對應的確認行程時顯示行程鍵
+  const back = n.returnOriginName === n.originName ? "" : `，${n.returnOriginName}回`;
+  return `${n.originName} ⇄ ${n.cityName}${back}・${n.departDate} 去 ${n.returnDate} 回・${STOPS_LABEL[n.stops!]}`;
+}
+
+function NotificationsSection({ api }: SectionProps) {
+  const [list, setList] = useState<AdminNotification[] | null>(null);
+  const { error, load } = useLoad<{ notifications: AdminNotification[] }>(api, "notifications", (body) => setList(body.notifications));
+  if (!list) return <Loading error={error} retry={load} />;
+  if (list.length === 0) return <p className="hint">還沒有寄出任何通知信。</p>;
+  return (
+    <div className="admin-section">
+      <p className="hint">最近 200 筆（每列一個行程；同一封彙整信可含多個行程）。</p>
+      <ul className="admin-list">
+        {list.map((n) => (
+          <li key={n.id}>
+            <span className="admin-email">{n.email}</span>
+            <span>{itineraryText(n)}</span>
+            <strong>NT${n.priceTwd.toLocaleString()}</strong>
+            <span className="hint">{twTime(n.sentAt)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const routeQuery = (r: TrendRoute) => `direction=${r.direction}&originId=${encodeURIComponent(r.originId)}&destinationId=${r.destinationId}&stops=${r.stops}`;
+const routeLabel = (r: TrendRoute) =>
+  `${r.direction === "outbound" ? `${r.originName} → ${r.cityName}` : `${r.cityName} → ${r.originName}`}（${STOPS_LABEL[r.stops]}）`;
+
+function TrendsSection({ api }: SectionProps) {
+  const [routes, setRoutes] = useState<TrendRoute[] | null>(null);
+  const [selected, setSelected] = useState("");
+  const [points, setPoints] = useState<{ q: string; points: TrendPoint[] } | null>(null); // 記下所屬航線，快速切換時不顯示舊回應
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const { error, load } = useLoad<{ routes: TrendRoute[] }>(api, "price-trends", (body) => setRoutes(body.routes));
+  if (!routes) return <Loading error={error} retry={load} />;
+  if (routes.length === 0) return <p className="hint">每日歷史價格表還沒有資料。</p>;
+
+  async function choose(q: string) {
+    setSelected(q);
+    setPoints(null);
+    setMsg(null);
+    if (!q) return;
+    try {
+      const r = await api<{ points: TrendPoint[] }>("GET", `price-trends?${q}`);
+      if (r.status === 200) setPoints({ q, points: r.body.points });
+      else setMsg({ ok: false, text: r.body.message ?? `讀取失敗（${r.status}）` });
+    } catch {
+      setMsg({ ok: false, text: "網路連線失敗，請稍後再試。" });
+    }
+  }
+
+  return (
+    <div className="admin-section">
+      <label className="field">
+        航線（單程航段）
+        <select value={selected} onChange={(e) => choose(e.target.value)}>
+          <option value="">請選擇</option>
+          {routes.map((r) => (
+            <option key={routeQuery(r)} value={routeQuery(r)}>
+              {routeLabel(r)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Status msg={msg} />
+      {selected && points?.q === selected && <TrendChart points={points.points} />}
+    </div>
+  );
+}
+
+/** 每個掃描日一點：當天掃到的未來 12 個月中最低的單程價 */
+function TrendChart({ points }: { points: TrendPoint[] }) {
+  const priced = points.filter((p) => p.minPriceTwd !== null) as { scanDate: string; minPriceTwd: number }[];
+  if (priced.length === 0) return <p className="hint">這條航線還沒有價格資料。</p>;
+  const W = 600, H = 220, PAD = { l: 64, r: 12, t: 12, b: 28 };
+  const lo = Math.min(...priced.map((p) => p.minPriceTwd)), hi = Math.max(...priced.map((p) => p.minPriceTwd));
+  const x = (i: number) => PAD.l + (points.length === 1 ? (W - PAD.l - PAD.r) / 2 : (i * (W - PAD.l - PAD.r)) / (points.length - 1));
+  const y = (v: number) => PAD.t + (hi === lo ? (H - PAD.t - PAD.b) / 2 : ((hi - v) * (H - PAD.t - PAD.b)) / (hi - lo));
+  const xy = points.flatMap((p, i) => (p.minPriceTwd === null ? [] : [[x(i), y(p.minPriceTwd)] as const]));
+  const last = priced.at(-1)!;
+  return (
+    <figure className="trend">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`${points[0].scanDate} 至 ${points.at(-1)!.scanDate} 每日最低價，介於 NT$${lo.toLocaleString()} 與 NT$${hi.toLocaleString()}，最新 NT$${last.minPriceTwd.toLocaleString()}`}
+      >
+        <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r} y2={H - PAD.b} stroke="#c4ccd4" />
+        <text x={PAD.l - 6} y={y(hi) + 4} textAnchor="end" fontSize="12">{hi.toLocaleString()}</text>
+        {hi !== lo && <text x={PAD.l - 6} y={y(lo) + 4} textAnchor="end" fontSize="12">{lo.toLocaleString()}</text>}
+        <text x={PAD.l} y={H - 8} fontSize="12">{points[0].scanDate}</text>
+        <text x={W - PAD.r} y={H - 8} textAnchor="end" fontSize="12">{points.at(-1)!.scanDate}</text>
+        <polyline points={xy.map(([a, b]) => `${a},${b}`).join(" ")} fill="none" stroke="#1a5fb4" strokeWidth="2" />
+        {xy.map(([a, b], i) => (
+          <circle key={i} cx={a} cy={b} r="3" fill="#1a5fb4">
+            <title>{`${priced[i].scanDate}：NT$${priced[i].minPriceTwd.toLocaleString()}`}</title>
+          </circle>
+        ))}
+      </svg>
+      <figcaption className="hint">
+        每點＝當天掃描到的未來 12 個月內最低單程價（新台幣）；最新 {last.scanDate}：NT${last.minPriceTwd.toLocaleString()}
+      </figcaption>
+    </figure>
   );
 }

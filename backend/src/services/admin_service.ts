@@ -4,6 +4,7 @@ import type { MailSender } from "../integrations/gmail_smtp_sender";
 import {
   isValidAdminSession,
   listAllDestinations,
+  listLegDaily,
   redeemAdminLoginToken,
   saveDestinations,
   updateAdminSettings,
@@ -123,4 +124,25 @@ export async function replaceDestinations(db: D1Database, input: unknown): Promi
   }
   await saveDestinations(db, rows);
   return { ok: true, value: await listAllDestinations(db) };
+}
+
+export const TREND_DAYS = 365;
+
+/**
+ * 價格走勢：航段每天掃描到的整年日曆中的最低價（走勢圖每點＝一個掃描日）。
+ * 查詢參數不完整或不合法 → 驗證失敗。
+ */
+export async function priceTrend(db: D1Database, q: URLSearchParams): Promise<Saved<{ scanDate: string; minPriceTwd: number | null }[]>> {
+  const direction = q.get("direction"), originId = q.get("originId"), stops = q.get("stops");
+  const destinationId = Number(q.get("destinationId"));
+  if (!["outbound", "return"].includes(direction!) || !originId || !isInt(destinationId) || !["nonstop", "one_stop"].includes(stops!))
+    return { ok: false, message: "請選擇航線" };
+  const rows = await listLegDaily(db, { direction: direction!, originId, destinationId, stops: stops! }, TREND_DAYS);
+  return {
+    ok: true,
+    value: rows.map((r) => {
+      const prices = Object.values(JSON.parse(r.pricesJson) as Record<string, number>).filter((p) => typeof p === "number");
+      return { scanDate: r.scanDate, minPriceTwd: prices.length ? Math.min(...prices) : null };
+    }),
+  };
 }

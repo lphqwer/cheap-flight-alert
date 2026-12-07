@@ -27,6 +27,45 @@ export interface AdminDestination {
   sortOrder: number;
 }
 
+export interface AdminRun {
+  id: number;
+  slot: "morning" | "evening";
+  slotDate: string;
+  attempt: number;
+  status: "running" | "success" | "failed" | "skipped";
+  source: "google" | "kiwi" | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface AdminNotification {
+  id: number;
+  email: string;
+  itineraryKey: string;
+  originName: string | null;
+  cityName: string | null;
+  returnOriginName: string | null;
+  departDate: string | null;
+  returnDate: string | null;
+  stops: "nonstop" | "one_stop" | null;
+  priceTwd: number;
+  sentAt: string;
+}
+
+export interface TrendRoute {
+  direction: "outbound" | "return";
+  originId: string;
+  originName: string;
+  destinationId: number;
+  cityName: string;
+  stops: "nonstop" | "one_stop";
+}
+
+export interface TrendPoint {
+  scanDate: string;
+  minPriceTwd: number | null;
+}
+
 export interface AdminResult<T> {
   status: number;
   body: T & { error?: string; message?: string };
