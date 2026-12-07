@@ -1,6 +1,6 @@
 // 前端提示與 Worker 判定共用的訂閱條件驗證（shared/subscription_validation.ts）
 import { describe, expect, it } from "vitest";
-import { validateSubscription, type ValidationContext } from "../../shared/subscription_validation";
+import { taiwanDate, validateSubscription, type ValidationContext } from "../../shared/subscription_validation";
 
 const ctx: ValidationContext = {
   today: "2026-12-04",
@@ -45,6 +45,11 @@ describe("validateSubscription", () => {
     expect(fieldsOf({ ...valid, anyTime: true, dateRanges: [] })).toEqual([]);
   });
 
+  it("日期區間段數不設上限（Spec 只要求一段或多段）", () => {
+    const ranges = Array.from({ length: 21 }, (_, i) => ({ start: `2027-01-${String(i + 1).padStart(2, "0")}`, end: `2027-01-${String(i + 1).padStart(2, "0")}` }));
+    expect(fieldsOf({ ...valid, dateRanges: ranges })).toEqual([]);
+  });
+
   it("價格上限可為正整數", () => {
     expect(fieldsOf({ ...valid, maxPriceTwd: 12000 })).toEqual([]);
   });
@@ -86,5 +91,18 @@ describe("validateSubscription", () => {
     const r = validateSubscription({}, ctx);
     expect(r.ok).toBe(false);
     if (!r.ok) for (const e of r.errors) expect(e.message).toMatch(/[一-鿿]/);
+  });
+});
+
+describe("taiwanDate（前端以伺服器時間換算送出當下的台灣日期，Review A-2）", () => {
+  it("UTC 16:00 起為台灣隔天", () => {
+    expect(taiwanDate(new Date("2026-12-04T15:59:59Z"))).toBe("2026-12-04");
+    expect(taiwanDate(new Date("2026-12-04T16:00:00Z"))).toBe("2026-12-05");
+  });
+
+  it("跨午夜後，前一天開頁時會被擋的日期在送出當下的日期判定為有效", () => {
+    const later = { ...valid, dateRanges: [{ start: "2027-12-04", end: "2027-12-05" }] };
+    expect(validateSubscription(later, { ...ctx, today: "2026-12-04" }).ok).toBe(false);
+    expect(validateSubscription(later, { ...ctx, today: taiwanDate(new Date("2026-12-04T16:00:00Z")) }).ok).toBe(true);
   });
 });

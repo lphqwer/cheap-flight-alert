@@ -49,11 +49,12 @@
 
 ## 寄信頻率限制（Ticket 03 決定，08 沿用）
 
-同一 email 的確認信、管理連結信、後台登入信合計 5 分鐘內最多 1 封：一律經 `backend/src/services/mail_rate_limit_service.ts` 的 `sendRateLimitedMail(db, sender, now, email, kind, prepare)` 寄出（`kind`：`confirm_subscription`／`manage_link`／`admin_login`）。它先在 `mail_send_log` 以單一陳述式佔位（5 分鐘內已有紀錄就回傳 false、不呼叫 `prepare`），寄信失敗時刪除佔位並拋 `MailSendError`。彙整信、失敗通知信不受此限制。
+同一 email 的確認信、管理連結信、後台登入信合計 5 分鐘內最多 1 封：一律經 `backend/src/services/mail_rate_limit_service.ts` 的 `sendRateLimitedMail(db, sender, now, email, kind, prepare)` 寄出（`kind`：`confirm_subscription`／`manage_link`／`admin_login`）。它先在 `mail_send_log` 以單一陳述式佔位（5 分鐘內已有紀錄就回傳 false、不呼叫 `prepare`）；`prepare` 回傳 null 表示不寄（釋放佔位）；寄信失敗時刪除佔位並拋 `MailSendError`（訊息只含 SMTP 階段與狀態碼，不含 email、帳密、信件內容）。SMTP 以信件內容獲 250 為交付成功，之後的 QUIT 失敗不算失敗。彙整信、失敗通知信不受此限制。
 
 ## 訂閱行為補充（Ticket 03）
 
 - `POST /api/subscriptions`：驗證失敗 400、邀請碼錯誤 403、額滿 409（不分 email，避免洩漏是否已訂閱）、寄信失敗 502；其餘（新訂閱、已 active、5 分鐘內重送、被停用）一律 202 同一訊息。
-- 已 active：只寄管理連結信。pending／unsubscribed：條件以最新送出覆蓋、回到 pending 並寄確認信。disabled（管理者停用）：不寄信、不改狀態。
+- 依寫入當下的狀態決定（與並行確認交錯也正確）：已 active 只寄管理連結信、不改條件；新 email／pending／unsubscribed 以最新條件寫成 pending 並寄確認信。日期區間段數不設上限。disabled（管理者停用）：不寄信、不改狀態。
 - 確認時名額已滿：回應 409「名額已滿」且不消耗連結，24 小時內空出名額可再用。確認成功後該訂閱者所有確認連結失效。
 - 站台網址取自請求的 origin（不另設 Secret 或 vars）。
+- `GET /api/public/options` 回傳 `today`（台灣日期）與 `now`（伺服器 UTC 時間）；前端以 `now` 校正本機時鐘，每次繪製與送出都用 `shared` 的 `taiwanDate` 算當下的台灣日期。

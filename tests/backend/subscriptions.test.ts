@@ -98,6 +98,7 @@ describe("GET /api/public/options", () => {
     expect(body.threshold).toEqual({ default: 20, min: 10, max: 60 });
     expect(body.full).toBe(false);
     expect(body.today).toBe("2026-12-04");
+    expect(body.now).toBe("2026-12-04T03:00:00Z"); // 前端據此校正本機時鐘（Review A-2）
   });
 });
 
@@ -133,6 +134,12 @@ describe("POST /api/subscriptions 與確認", () => {
     expect(sub!.any_time).toBe(1);
     const n = await env.DB.prepare("SELECT count(*) AS n FROM subscriber_date_ranges").first("n");
     expect(n).toBe(0);
+  });
+
+  it("21 段日期區間可送出並全部寫入（Review A-1）", async () => {
+    const ranges = Array.from({ length: 21 }, (_, i) => ({ start: `2027-02-${String(i + 1).padStart(2, "0")}`, end: `2027-02-${String(i + 1).padStart(2, "0")}` }));
+    expect((await call("POST", "/api/subscriptions", form({ dateRanges: ranges }))).status).toBe(202);
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM subscriber_date_ranges").first("n")).toBe(21);
   });
 
   it("錯誤邀請碼：403 並說明原因，不寄信、不建立訂閱", async () => {
@@ -289,6 +296,49 @@ describe("POST /api/subscriptions 與確認", () => {
     const origins = await env.DB.prepare("SELECT origin_id FROM subscriber_origins").all();
     expect(origins.results).toEqual([{ origin_id: "taichung" }]);
     expect((await call("GET", `/api/subscriptions/confirm?token=${linkIn(sent.at(-1)!, "/confirm")}`)).status).toBe(200);
+  });
+});
+
+describe("重送與確認交錯（Review B-3）", () => {
+  it("重送讀到 pending 後、寫入前被確認為 active：改寄管理連結信、回應相同、不覆寫已確認條件", async () => {
+    const fresh = await call("POST", "/api/subscriptions", form({ email: "other@example.com" }));
+    const freshBody = await fresh.json();
+    await call("POST", "/api/subscriptions", form());
+    const token = linkIn(sent.at(-1)!, "/confirm");
+    now = new Date(T0.getTime() + 6 * MIN);
+    sent = [];
+
+    // 重送的第一個 batch（寫入條件）執行前，插入一次確認請求
+    let raced = false;
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (!raced) {
+              raced = true;
+              expect((await call("GET", `/api/subscriptions/confirm?token=${token}`)).status).toBe(200);
+            }
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const req = new Request(`${SITE}/api/subscriptions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(form({ thresholdPct: 50, origins: ["taichung"] })),
+    });
+    const res = await handleRequest(req, { ...env, DB: db }, deps);
+
+    expect(raced).toBe(true);
+    expect(res.status).toBe(fresh.status);
+    expect(await res.json()).toEqual(freshBody);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain(`${SITE}/manage?token=`);
+    expect(await subscriber("friend@example.com")).toMatchObject({ status: "active", threshold_pct: 20 });
+    const origins = await env.DB.prepare("SELECT origin_id FROM subscriber_origins s JOIN subscribers u ON u.id = s.subscriber_id WHERE u.email = 'friend@example.com' ORDER BY origin_id").all();
+    expect(origins.results.map((r) => r.origin_id)).toEqual(["kaohsiung", "taipei"]);
   });
 });
 

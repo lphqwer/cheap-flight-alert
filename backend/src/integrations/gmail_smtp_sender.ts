@@ -32,10 +32,11 @@ export function buildMessage(from: string, mail: OutgoingMail, now: Date): strin
   ].join("\r\n");
 }
 
-export function gmailSmtpSender(env: { GMAIL_USER: string; GMAIL_APP_PASSWORD: string }): MailSender {
+// connectFn 只供測試注入假的 SMTP 連線
+export function gmailSmtpSender(env: { GMAIL_USER: string; GMAIL_APP_PASSWORD: string }, connectFn: typeof connect = connect): MailSender {
   return async (mail) => {
     if (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD) throw new Error("GMAIL_USER 或 GMAIL_APP_PASSWORD 未設定");
-    const socket = connect({ hostname: "smtp.gmail.com", port: 465 }, { secureTransport: "on", allowHalfOpen: false });
+    const socket = connectFn({ hostname: "smtp.gmail.com", port: 465 }, { secureTransport: "on", allowHalfOpen: false });
     const writer = socket.writable.getWriter();
     const reader = socket.readable.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
@@ -55,25 +56,28 @@ export function gmailSmtpSender(env: { GMAIL_USER: string; GMAIL_APP_PASSWORD: s
       }
     }
 
-    async function step(line: string | null, expect: string, shown = line ?? "(連線)") {
+    // 錯誤只帶固定階段名與狀態碼：伺服器回覆可能回顯 email，指令可能含帳密或信件內容（token）
+    async function step(line: string | null, expect: string, stage: string) {
       if (line !== null) await writer.write(encoder.encode(`${line}\r\n`));
       const reply = await readReply();
-      // 錯誤訊息不含 AUTH 內容與信件內容（含 token）
-      if (!reply.startsWith(expect)) throw new Error(`SMTP ${shown} 預期 ${expect}，收到：${reply.slice(0, 200)}`);
+      if (!reply.startsWith(expect)) throw new Error(`SMTP ${stage} 預期 ${expect}，收到 ${reply.slice(0, 3)}`);
     }
 
     try {
-      await step(null, "220");
-      await step("EHLO cheap-flight-alert", "250");
+      await step(null, "220", "連線");
+      await step("EHLO cheap-flight-alert", "250", "EHLO");
       await step(`AUTH PLAIN ${b64(`\0${env.GMAIL_USER}\0${env.GMAIL_APP_PASSWORD}`)}`, "235", "AUTH");
       await step(`MAIL FROM:<${env.GMAIL_USER}>`, "250", "MAIL FROM");
       await step(`RCPT TO:<${mail.to}>`, "250", "RCPT TO");
-      await step("DATA", "354");
-      await step(buildMessage(env.GMAIL_USER, mail, new Date()), "250", "(信件內容)");
-      await step("QUIT", "221");
-    } finally {
-      await socket.close();
+      await step("DATA", "354", "DATA");
+      await step(buildMessage(env.GMAIL_USER, mail, new Date()), "250", "信件內容");
+    } catch (e) {
+      await socket.close().catch(() => {});
+      throw e; // 其餘為 socket／TLS 錯誤，訊息來自 runtime，不含信件或帳密
     }
+    // 信件內容已獲 250＝伺服器已接受並負責投遞；QUIT 與關閉只是清理，失敗不算寄信失敗
+    await step("QUIT", "221", "QUIT").catch(() => {});
+    await socket.close().catch(() => {});
   };
 }
 

@@ -1,5 +1,5 @@
 // 一段或多段日期區間（瀏覽器內建行事曆），或「隨時都行」
-import { MAX_DATE_RANGES, maxBookableDate } from "../../../shared/subscription_validation";
+import { maxBookableDate } from "../../../shared/subscription_validation";
 
 interface Props {
   today: string;
@@ -32,11 +32,9 @@ export default function DateRangesPicker({ today, anyTime, ranges, onChange }: P
               )}
             </div>
           ))}
-          {ranges.length < MAX_DATE_RANGES && (
-            <button type="button" className="link" onClick={() => onChange(anyTime, [...ranges, { start: "", end: "" }])}>
-              ＋ 再加一段日期
-            </button>
-          )}
+          <button type="button" className="link" onClick={() => onChange(anyTime, [...ranges, { start: "", end: "" }])}>
+            ＋ 再加一段日期
+          </button>
           <p className="hint">去程與回程都要落在同一段日期內。</p>
         </>
       )}

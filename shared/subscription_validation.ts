@@ -36,7 +36,6 @@ export interface FieldError {
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
 
-export const MAX_DATE_RANGES = 20;
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 
 const isInt = (v: unknown): v is number => Number.isSafeInteger(v);
@@ -49,6 +48,9 @@ function isDate(s: unknown): s is string {
   const t = Date.parse(`${s}T00:00:00Z`); // 2026-02-30 這類會被進位，用回轉比對擋掉
   return !Number.isNaN(t) && new Date(t).toISOString().startsWith(s);
 }
+
+/** 台灣日期 YYYY-MM-DD（UTC+8，無日光節約） */
+export const taiwanDate = (d: Date) => new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 
 /** today 加 12 個月（2/29 → 隔年 2/28） */
 export function maxBookableDate(today: string): string {
@@ -81,7 +83,6 @@ export function validateConditions(input: unknown, ctx: ValidationContext): Vali
   const lastDate = maxBookableDate(ctx.today);
   if (!anyTime) {
     if (!ranges || ranges.length === 0) fail("dateRanges", "請至少選 1 段日期，或勾選「隨時都行」");
-    else if (ranges.length > MAX_DATE_RANGES) fail("dateRanges", `日期區間最多 ${MAX_DATE_RANGES} 段`);
     else if (!ranges.every((r) => typeof r === "object" && r !== null && isDate(r.start) && isDate(r.end)))
       fail("dateRanges", "請選擇完整的開始與結束日期");
     else if (!ranges.every((r) => (r.start as string) <= (r.end as string)))

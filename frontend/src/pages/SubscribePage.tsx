@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { validateSubscription, type FieldError } from "../../../shared/subscription_validation";
+import { taiwanDate, validateSubscription, type FieldError } from "../../../shared/subscription_validation";
 import { getOptions, postSubscription, type PublicOptions } from "../api/public_api";
 import DateRangesPicker from "../components/DateRangesPicker";
 import DestinationPicker from "../components/DestinationPicker";
 
 export default function SubscribePage() {
   const [options, setOptions] = useState<PublicOptions | null>(null);
+  const [clockOffset, setClockOffset] = useState(0); // 伺服器時間 − 本機時間（ms）
+  const [, setMinuteTick] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [email, setEmail] = useState("");
@@ -28,9 +30,13 @@ export default function SubscribePage() {
     getOptions()
       .then((o) => {
         setOptions(o);
+        setClockOffset(Date.parse(o.now) - Date.now());
         setThresholdPct(String(o.threshold.default));
       })
       .catch((e: Error) => setLoadError(e.message));
+    // 每分鐘重繪：頁面開著跨過午夜時，日期選擇器的可選範圍也會更新
+    const timer = setInterval(() => setMinuteTick((n) => n + 1), 60_000);
+    return () => clearInterval(timer);
   }, []);
 
   if (loadError) return <Shell><p className="error">{loadError}，請稍後重新整理。</p></Shell>;
@@ -38,6 +44,8 @@ export default function SubscribePage() {
   if (options.full) return <Shell><p className="notice">名額已滿，目前無法訂閱。</p></Shell>;
   if (done) return <Shell><p className="notice">{done}</p></Shell>;
 
+  // 每次繪製與送出都以「現在」換算台灣日期，頁面開著跨過午夜也與 Worker 判定一致
+  const today = taiwanDate(new Date(Date.now() + clockOffset));
   const errorOf = (field: string) => errors.find((e) => e.field === field)?.message;
   const err = (field: string) => (errorOf(field) ? <p className="error" role="alert">{errorOf(field)}</p> : null);
   const int = (s: string) => (s.trim() === "" ? NaN : Number(s));
@@ -62,7 +70,7 @@ export default function SubscribePage() {
     };
     // 與 Worker 同一份驗證函式；Worker 仍會再驗一次
     const v = validateSubscription(input, {
-      today: options.today,
+      today,
       thresholdMin: options.threshold.min,
       thresholdMax: options.threshold.max,
       destinations: options.destinations,
@@ -139,7 +147,7 @@ export default function SubscribePage() {
         <fieldset>
           <legend>有空的日期</legend>
           <DateRangesPicker
-            today={options.today}
+            today={today}
             anyTime={anyTime}
             ranges={dateRanges}
             onChange={(a, r) => {

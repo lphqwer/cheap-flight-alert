@@ -1,5 +1,5 @@
 // 訂閱與確認
-import { validateSubscription, type FieldError, type ValidationContext } from "../../../shared/subscription_validation";
+import { taiwanDate, validateSubscription, type FieldError, type ValidationContext } from "../../../shared/subscription_validation";
 import type { MailSender, OutgoingMail } from "../integrations/gmail_smtp_sender";
 import { getSettings, listEnabledDestinations, listOrigins } from "../repositories/settings_repository";
 import { activateIfQuotaAvailable, findSubscriberByEmail, findSubscriberById, savePendingSubscriber } from "../repositories/subscriber_repository";
@@ -7,7 +7,7 @@ import { findUsableOneTimeToken, insertManageToken, insertOneTimeToken, useConfi
 import { inviteCodeMatches } from "./invite_code_service";
 import { sendRateLimitedMail } from "./mail_rate_limit_service";
 import { isQuotaFull } from "./quota_service";
-import { generateToken, sha256Hex, taiwanDate, utcIso } from "./token_crypto";
+import { generateToken, sha256Hex, utcIso } from "./token_crypto";
 
 export interface SubscriptionDeps {
   db: D1Database;
@@ -27,6 +27,7 @@ export async function getPublicOptions(db: D1Database, now: Date) {
     threshold: { default: settings.default_threshold_pct, min: settings.threshold_min_pct, max: settings.threshold_max_pct },
     full,
     today: taiwanDate(now),
+    now: utcIso(now), // 前端以此校正本機時鐘，送出當下的「今天」與 Worker 一致
   };
 }
 
@@ -54,29 +55,31 @@ export async function subscribe(deps: SubscriptionDeps, input: unknown): Promise
 
   const { email } = v.value;
   const existing = await findSubscriberByEmail(db, email);
-  const nowIso = utcIso(now);
   if (existing?.status === "disabled") return { kind: "accepted" }; // 被管理者停用：不寄信、不改狀態
-  if (existing?.status === "active") {
-    await sendRateLimitedMail(db, deps.sender, now, email, "manage_link", async () => {
-      const token = generateToken();
-      await insertManageToken(db, await sha256Hex(token), existing.id, nowIso);
-      return manageLinkMail(email, deps.siteUrl, token);
-    });
-  } else {
-    await sendRateLimitedMail(db, deps.sender, now, email, "confirm_subscription", async () => {
-      const subscriberId = await savePendingSubscriber(db, email, v.value, nowIso);
+  const nowIso = utcIso(now);
+  // kind 只用於頻率限制紀錄；實際寄哪一種信，依寫入當下的狀態決定（避免與並行的確認交錯）
+  const kind = existing?.status === "active" ? "manage_link" : "confirm_subscription";
+  await sendRateLimitedMail(db, deps.sender, now, email, kind, async () => {
+    const pendingId = await savePendingSubscriber(db, email, v.value, nowIso);
+    if (pendingId !== null) {
       const token = generateToken();
       await insertOneTimeToken(db, {
         tokenHash: await sha256Hex(token),
         purpose: "confirm_subscription",
-        subscriberId,
+        subscriberId: pendingId,
         email,
         createdAt: nowIso,
         expiresAt: utcIso(new Date(now.getTime() + CONFIRM_TTL_MS)),
       });
       return confirmMail(email, deps.siteUrl, token);
-    });
-  }
+    }
+    // 寫入當下已是 active（含剛被並行確認）：只寄管理連結，不改條件
+    const current = await findSubscriberByEmail(db, email);
+    if (current?.status !== "active") return null; // 期間被停用
+    const token = generateToken();
+    await insertManageToken(db, await sha256Hex(token), current.id, nowIso);
+    return manageLinkMail(email, deps.siteUrl, token);
+  });
   return { kind: "accepted" };
 }
 

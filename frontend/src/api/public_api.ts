@@ -6,7 +6,8 @@ export interface PublicOptions {
   origins: { id: string; name: string }[];
   threshold: { default: number; min: number; max: number };
   full: boolean;
-  today: string; // 台灣日期，與 Worker 驗證用的「今天」一致
+  today: string; // 回應當下的台灣日期
+  now: string; // 回應當下的伺服器時間（UTC），用來算出本機時鐘的偏差
 }
 
 export interface ApiResult {

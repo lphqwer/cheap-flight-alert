@@ -22,10 +22,11 @@ export async function countActiveSubscribers(db: D1Database): Promise<number> {
 
 /**
  * 新增 pending 訂閱，或把既有 pending／unsubscribed 的同一 email 重設為 pending 並換成新條件（單一交易）。
- * active、disabled 不會被改動：條件明細以「該 email 且 status = pending」找 id，找不到時 NOT NULL 使整批失敗。
+ * 回傳 pending 訂閱者 id；該 email 在寫入當下是 active 或 disabled 時不改任何資料並回傳 null。
  */
-export async function savePendingSubscriber(db: D1Database, email: string, c: SubscriptionConditions, nowIso: string): Promise<number> {
-  const pendingId = "(SELECT id FROM subscribers WHERE email = ?1 AND status = 'pending')";
+export async function savePendingSubscriber(db: D1Database, email: string, c: SubscriptionConditions, nowIso: string): Promise<number | null> {
+  // 條件明細只寫給「寫入當下仍為 pending」的列：並行確認已改成 active 時，以下陳述式都不影響任何列
+  const pending = "FROM subscribers s WHERE s.email = ?1 AND s.status = 'pending'";
   const statements = [
     db
       .prepare(
@@ -36,32 +37,28 @@ export async function savePendingSubscriber(db: D1Database, email: string, c: Su
          WHERE subscribers.status IN ('pending', 'unsubscribed')`,
       )
       .bind(email, c.thresholdPct, c.maxPriceTwd, c.stops, c.minDays, c.maxDays, c.anyTime ? 1 : 0, nowIso),
-    db.prepare(`DELETE FROM subscriber_destinations WHERE subscriber_id = ${pendingId}`).bind(email),
-    db.prepare(`DELETE FROM subscriber_origins WHERE subscriber_id = ${pendingId}`).bind(email),
-    db.prepare(`DELETE FROM subscriber_date_ranges WHERE subscriber_id = ${pendingId}`).bind(email),
+    ...["subscriber_destinations", "subscriber_origins", "subscriber_date_ranges"].map((table) =>
+      db.prepare(`DELETE FROM ${table} WHERE subscriber_id IN (SELECT s.id ${pending})`).bind(email),
+    ),
     ...c.countries.map((cc) =>
-      db.prepare(`INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) VALUES (${pendingId}, ?2, NULL)`).bind(email, cc),
+      db.prepare(`INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) SELECT s.id, ?2, NULL ${pending}`).bind(email, cc),
     ),
     ...c.cityIds.map((id) =>
       db
         .prepare(
           `INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id)
-           SELECT ${pendingId}, country_code, id FROM destinations WHERE id = ?2`,
+           SELECT s.id, d.country_code, d.id FROM subscribers s JOIN destinations d ON d.id = ?2 WHERE s.email = ?1 AND s.status = 'pending'`,
         )
         .bind(email, id),
     ),
-    ...c.origins.map((o) => db.prepare(`INSERT INTO subscriber_origins (subscriber_id, origin_id) VALUES (${pendingId}, ?2)`).bind(email, o)),
+    ...c.origins.map((o) => db.prepare(`INSERT INTO subscriber_origins (subscriber_id, origin_id) SELECT s.id, ?2 ${pending}`).bind(email, o)),
     ...c.dateRanges.map((r) =>
-      db
-        .prepare(`INSERT INTO subscriber_date_ranges (subscriber_id, start_date, end_date) VALUES (${pendingId}, ?2, ?3)`)
-        .bind(email, r.start, r.end),
+      db.prepare(`INSERT INTO subscriber_date_ranges (subscriber_id, start_date, end_date) SELECT s.id, ?2, ?3 ${pending}`).bind(email, r.start, r.end),
     ),
-    db.prepare(`SELECT ${pendingId} AS id`).bind(email),
+    db.prepare(`SELECT s.id ${pending}`).bind(email),
   ];
-  const results = await db.batch<{ id: number | null }>(statements);
-  const id = results.at(-1)!.results[0]?.id;
-  if (id == null) throw new Error("訂閱者不是 pending，無法寫入條件");
-  return id;
+  const results = await db.batch<{ id: number }>(statements);
+  return results.at(-1)!.results[0]?.id ?? null;
 }
 
 /** 名額未滿時把 pending 改為 active；回傳是否有改到（單一陳述式，避免並行確認超出名額）。 */

@@ -29,6 +29,3 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
 
 /** ISO-8601 UTC，到秒：2026-12-04T01:17:00Z */
 export const utcIso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
-
-/** 台灣日期 YYYY-MM-DD */
-export const taiwanDate = (d: Date) => new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
