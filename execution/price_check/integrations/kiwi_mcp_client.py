@@ -34,6 +34,8 @@ class KiwiQuote:
     price: int  # 新台幣
     url: str  # Kiwi 訂票連結
     self_transfer: bool
+    airlines: tuple[str, ...] = ()  # IATA 代碼，依出現順序（Google 報價失敗、由 Kiwi 確認時用）
+    stops: int = 0  # 去回取較多者
 
 
 async def _call_async(args: dict) -> dict:
@@ -88,11 +90,14 @@ class KiwiMcpClient:
         if not items:
             return None
         best = min(items, key=lambda i: i["price"])
+        legs = [best[leg] for leg in ("outbound", "inbound") if best.get(leg)]
+        stops = max((leg.get("stops") or 0) for leg in legs)
+        airlines = tuple(dict.fromkeys(s["carrier"] for leg in legs for s in leg.get("segments") or [] if s.get("carrier")))
         self_transfer = False
-        if any((best.get(leg) or {}).get("stops") for leg in ("outbound", "inbound")):
+        if stops:
             strict = self._search(f"{describe} 不含自行轉機", {**args, "allow_self_transfer": False})
             self_transfer = best.get("id") not in {i.get("id") for i in strict}
-        return KiwiQuote(round(best["price"]), best["bookingUrl"], self_transfer)
+        return KiwiQuote(round(best["price"]), best["bookingUrl"], self_transfer, airlines, stops)
 
     def scan(self, departure: str, arrival: str, stops: str, start: date, end: date) -> dict[date, int]:
         prices: dict[date, int] = {}

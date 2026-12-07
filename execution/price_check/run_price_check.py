@@ -6,7 +6,9 @@
   需要環境變數 ``REAL_RUN_ENV``。
 - ``--dry-run``：以本機 D1（``$PROJECT_DATA_ROOT/databases``）跑完整一輪，彙整信寫成檔案到
   ``$PROJECT_DATA_ROOT/temporary/outbox/``，不寄信、不連正式 D1、不寫 manage_tokens／runs。
-- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）。
+- evening 只掃未來 ``EVENING_SCAN_MONTHS`` 個月（已核准的 Actions 用量備援，估算見 docs/planning/architecture.md）；
+  Kiwi 備援掃描不分時段只掃 ``KIWI_SCAN_MONTHS`` 個月。
+- 即時確認時 Google 報價拋錯的候選由 Kiwi 接手確認；有候選但全部都因錯誤確認不到時本輪失敗（2026-12-07 核准）。
 - Kiwi（Ticket 07）：每個確認保留的行程附 Kiwi 第二意見；Google 掃描失敗時整輪改由 Kiwi 掃描，
   ``RoundResult.source`` 為本輪價格表實際來源（正式執行寫入 ``runs.source``）。
 執行：uv run --env-file .env python -m execution.price_check.run_price_check --slot morning [--dry-run]
@@ -36,8 +38,10 @@ from execution.price_check.services.typical_price_calculator import typical_pric
 LOCAL_SITE = "http://localhost:8787"  # wrangler dev 預設網址；未設 SITE_BASE_URL 時信中連結指向本機
 DRY_RUN_TOKEN = "dry-run-preview"  # 不是 43 字元 token、manage_tokens 也沒有它的雜湊，連結必定無效
 EVENING_SCAN_MONTHS = 3  # 每月 Actions 用量估算超過 2,000 分鐘，套用已核准備援（architecture.md「每月 GitHub Actions 用量估算」）
+KIWI_SCAN_MONTHS = 3  # 2026-12-07 核准：Kiwi 備援掃描不分時段只掃 3 個月（整年每航段約 140 秒）
 REAL_RUN_ENV = ("CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_API_TOKEN", "GMAIL_USER", "GMAIL_APP_PASSWORD", "ADMIN_EMAIL",
                 "SITE_BASE_URL")
+CONFIRM_UNAVAILABLE = "所有候選的即時確認都因錯誤失敗（Google 報價失敗，Kiwi 也失敗或無法接手）"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -140,10 +144,9 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
     log(f"[{slot} {today}] active 訂閱者 {len(subs)} 位，需掃描航段 {len(legs)} 個（未來 {months} 個月）：")
     for leg in legs:
         log(f"  {leg.departure}→{leg.arrival} {leg.stops}")
-    end = add_months(today, months)
 
     def scan_all(scanner, source: str) -> dict:
-        calendars = {}
+        calendars, end = {}, add_months(today, months)
         for leg in legs:
             ends = (leg.origin, airports(leg.city))
             try:
@@ -164,7 +167,8 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
             events.warning("scan_fallback_kiwi", message, "google", type(e).__name__)
         else:
             log(redact(message))
-        source, calendars = "kiwi", scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
+        source, months = "kiwi", KIWI_SCAN_MONTHS  # 一般價格與候選只落在這 3 個月內（已接受的降級）
+        calendars = scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
     for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
         save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
 
@@ -181,10 +185,24 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
         t = trip.trip_type
         try:
             return client.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
-        except Exception as e:  # noqa: BLE001 單一候選確認失敗＝確認不到，不寄
+        except Exception as e:  # 記錄後拋出，confirm_candidates 改由 Kiwi 接手（接手不了＝確認不到）
             quote_errors.append((trip.key, e))
-            log(redact(f"即時確認失敗，視為查不到：{trip.key} {type(e).__name__}: {e}"))
-            return None
+            log(redact(f"即時確認失敗：{trip.key} {type(e).__name__}: {e}"))
+            raise
+
+    unconfirmable = 0  # Google 報價失敗、且 Kiwi 也失敗或無法接手（未提供 Kiwi、開口行程）的候選數
+
+    def kiwi_confirm(trip: RoundTrip):
+        nonlocal unconfirmable
+        t = trip.trip_type
+        try:
+            if kiwi is None or t.origin != t.return_origin:  # search-flight 查不了開口行程
+                raise LookupError("Kiwi 無法接手")
+            return kiwi.quote(t.origin, airports(t.city), t.return_origin, trip.depart, trip.return_date, t.stops)
+        except Exception as e:
+            unconfirmable += 1
+            log(redact(f"Kiwi 接手確認失敗，視為確認不到：{trip.key} {type(e).__name__}: {e}"))
+            raise
 
     kiwi_errors: list[tuple[str, Exception]] = []
 
@@ -197,11 +215,13 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
             log(redact(f"Kiwi 第二意見失敗，照常以 Google 結果寄出：{trip.key} {type(e).__name__}: {e}"))
             return None
 
-    offers = confirm_candidates(candidates, quote, clock, second_opinion if kiwi else lambda _: None)
-    log(f"即時確認後保留 {len(offers)} 個")
+    offers = confirm_candidates(candidates, quote, clock, second_opinion if kiwi else lambda _: None, kiwi_confirm)
+    kiwi_confirmed = sum(o.google_url is None for o in offers)
+    log(f"即時確認後保留 {len(offers)} 個（其中 Kiwi 確認 {kiwi_confirmed} 個）")
     if quote_errors and events:  # 彙總成一筆，避免候選全失敗時寫 100 筆耗用 D1 寫入額度
         key, first = quote_errors[0]
-        events.warning("quote_failed", f"即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選（視為查不到）；"
+        events.warning("quote_failed", f"Google 即時確認失敗 {len(quote_errors)}/{len(candidates)} 個候選，"
+                                       f"其中 {kiwi_confirmed} 個改由 Kiwi 確認保留、{unconfirmable} 個 Kiwi 也失敗或無法接手；"
                                        f"第一筆 {key} {type(first).__name__}: {first}", "google", type(first).__name__)
     if kiwi_errors and events:  # 同上，每輪彙總成一筆
         key, first = kiwi_errors[0]
@@ -209,7 +229,10 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
                                                      f"第一筆 {key} {type(first).__name__}: {first}", "kiwi", type(first).__name__)
     stats = {"subscribers": len(subs), "legs": len(legs), "scan_months": months, "trips": len(trips),
              "candidates": len(candidates), "offers": len(offers), "quote_failed": len(quote_errors),
-             "source": source, "kiwi_failed": len(kiwi_errors)}
+             "source": source, "kiwi_failed": len(kiwi_errors), "kiwi_confirmed": kiwi_confirmed,
+             "kiwi_confirm_failed": unconfirmable,
+             # 有候選、但每個候選都因錯誤確認不到（沒有任何一筆正常查完）：不可靜默判成功（2026-12-07 核准）
+             "confirm_unavailable": bool(candidates) and unconfirmable == len(candidates)}
     return RoundResult(subs, destinations, cities, origin_ids, offers, stats, source)
 
 
@@ -231,6 +254,8 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     """跑一輪查價，回傳寫出的彙整信檔案。``client`` 介面同 ``GoogleFlightsClient``（scan、quote）；``kiwi`` 見 ``find_offers``。"""
     r = find_offers(db, client, slot, now, clock, log, kiwi=kiwi)
     log(f"資料來源：{r.source}")
+    if r.stats["confirm_unavailable"]:
+        raise RuntimeError(CONFIRM_UNAVAILABLE)
     # 8. 彙整信寫入 outbox。試跑不產生真的管理 token（明文不得進檔案），連結用無效的預覽佔位值
     outbox.mkdir(parents=True, exist_ok=True)
     files = []
@@ -297,9 +322,12 @@ def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, adm
         r = find_offers(db, client, slot, now, clock, log, events, kiwi)
         source = r.source
         stats |= r.stats
-        stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
-        if stats["mail_failed"]:
-            error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
+        if r.stats["confirm_unavailable"]:  # 讓重試與連續失敗通知照常運作
+            error = ("confirm_unavailable", "google", CONFIRM_UNAVAILABLE)
+        else:
+            stats["mail_sent"], stats["mail_failed"] = send_digests(db, r, run_id, send, site_base_url, now, clock, events)
+            if stats["mail_failed"]:
+                error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
     except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗、D1 失敗等整輪失敗
         error = (type(e).__name__, error_source(e), f"{type(e).__name__}: {e}")
         if source is None and error[1] == "kiwi":  # 已改由 Kiwi 掃描但 Kiwi 也失敗

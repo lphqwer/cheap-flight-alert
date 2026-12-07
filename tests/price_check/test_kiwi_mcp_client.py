@@ -35,7 +35,7 @@ def _client(call, sleeps=None):
 def test_quote_returns_cheapest_round_trip_price_and_link():
     call = FakeCall(ROUND)
     q = _client(call).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")
-    assert q == KiwiQuote(8292, "https://kiwi.com/u/vdcktntg4g", False)
+    assert q == KiwiQuote(8292, "https://kiwi.com/u/vdcktntg4g", False, ("TR",), 0)
     assert call.args == [{"flyFrom": "TPE", "flyTo": "NRT", "departureDate": "25/12/2026", "returnDate": "30/12/2026",
                           "max_sector_stopovers": 0, "currency": "TWD", "locale": "en", "adults": 1, "cabinClass": "M"}]
 
@@ -44,7 +44,7 @@ def test_quote_marks_self_transfer_when_cheapest_disappears_without_self_transfe
     call = FakeCall(SELF, SELF_STRICT)
     sleeps = []
     q = _client(call, sleeps).quote("KHH", "PRG", "KHH", date(2027, 3, 10), date(2027, 3, 20), "one_stop")
-    assert q == KiwiQuote(52818, "https://kiwi.com/u/r65mc4g38u", True)
+    assert q == KiwiQuote(52818, "https://kiwi.com/u/r65mc4g38u", True, ("TW", "KE", "VJ"), 1)
     assert call.args[1]["allow_self_transfer"] is False and call.args[1]["max_sector_stopovers"] == 1
     assert sleeps == [1.0]  # 兩次呼叫之間有間隔
 
@@ -59,6 +59,13 @@ def test_quote_none_when_no_itineraries_or_open_jaw():
     call = FakeCall()
     assert _client(call).quote("TPE,TSA", "NRT,HND", "KHH", date(2027, 1, 10), date(2027, 1, 14), "nonstop") is None
     assert call.args == []  # 開口行程不查
+
+
+def test_quote_reports_airlines_and_stops_for_kiwi_confirmation():
+    nonstop = _client(FakeCall(ROUND)).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")
+    assert (nonstop.airlines, nonstop.stops) == (("TR",), 0)
+    one = _client(FakeCall(SELF, SELF_STRICT)).quote("KHH", "PRG", "KHH", date(2027, 3, 10), date(2027, 3, 20), "one_stop")
+    assert (one.airlines, one.stops) == (("TW", "KE", "VJ"), 1)
 
 
 def test_quote_ignores_itineraries_on_other_dates():

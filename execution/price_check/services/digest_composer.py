@@ -17,6 +17,7 @@
 
 每個行程列出：路線、去回日期與天數、航空公司、直飛或轉機次數、價格、一般價格、便宜 %、票種、
 Google Flights 連結（兩張單程時去回各一）、確認時間（台灣時間）；有 Kiwi 結果時附 Kiwi 價格與連結；兩張單程註明需分別訂購；
+由 Kiwi 確認的行程（``google_url`` 為 None）標明確認來源並只列 Kiwi 訂票連結；
 自行轉機加警告；任一航空公司代碼屬於 ``LOW_COST_CARRIERS`` 時提醒可能不含托運行李。
 """
 
@@ -71,11 +72,13 @@ def _offer_lines(i: int, o: ConfirmedOffer, city_names: Mapping[str, str]) -> li
         f"   價格：NT${o.price:,}（一般價格 NT${o.typical_price:,.0f}，便宜 {int(o.discount_pct)}%）",
         f"   票種：{'兩張單程（需分別訂購）' if o.ticket_type == 'two_one_way' else '來回票'}",
     ]
-    if o.google_return_url:
+    if o.google_url is None:  # Google 報價失敗、由 Kiwi 確認：價格與連結都是 Kiwi 的，不另附第二意見
+        lines += ["   確認來源：Kiwi（Google Flights 本輪無法查詢，價格為 Kiwi 報價）", f"   Kiwi 訂票：{o.kiwi_url}"]
+    elif o.google_return_url:
         lines += [f"   Google Flights（去程）：{o.google_url}", f"   Google Flights（回程）：{o.google_return_url}"]
     else:
         lines.append(f"   Google Flights：{o.google_url}")
-    if o.kiwi_price is not None and o.kiwi_url:
+    if o.google_url and o.kiwi_price is not None and o.kiwi_url:
         lines.append(f"   Kiwi：NT${o.kiwi_price:,}　{o.kiwi_url}")
     lines.append(f"   確認時間：{o.confirmed_at.astimezone(TAIPEI):%Y-%m-%d %H:%M}（台灣時間）")
     if o.self_transfer or o.kiwi_self_transfer:  # 警告只出現一次，標明適用的票源

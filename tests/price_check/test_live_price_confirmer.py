@@ -53,6 +53,41 @@ def test_kiwi_second_opinion_is_attached_only_to_kept_offers():
         (7500, 7300, "https://kiwi.com/u/a", True), (7600, None, None, None)]  # 沒有 Kiwi 結果照常以 Google 保留
 
 
+def test_google_quote_error_falls_back_to_kiwi_confirmation_with_the_same_threshold():
+    # 2026-12-07 核准：Google 報價拋錯時由 Kiwi 接手即時確認
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    def quote(trip):
+        if trip.depart.day == 5:
+            return Quote(7500, ("BR",), 0, "round_trip", "https://g/5")  # Google 正常：不走 Kiwi 接手
+        raise RuntimeError("blocked")
+
+    kiwi = {1: KiwiQuote(7400, "https://kiwi.com/u/1", True, ("TR", "MM"), 1),
+            2: KiwiQuote(8100, "https://kiwi.com/u/2", False, ("TR",), 0),  # 只便宜 19%：不符門檻
+            3: None}  # Kiwi 查無
+
+    def fallback(trip):
+        if trip.depart.day == 4:
+            raise ConnectionError("kiwi down")  # Kiwi 也失敗
+        return kiwi[trip.depart.day]
+
+    asked = []
+    offers = confirm_candidates([cand(d) for d in (1, 2, 3, 4, 5)], quote, lambda: AT,
+                                lambda t: asked.append(t.depart.day), fallback)
+    assert [(o.trip.depart.day, o.price, o.airlines, o.stops, o.ticket_type, o.google_url, o.kiwi_price, o.kiwi_url,
+             o.kiwi_self_transfer, o.self_transfer, o.confirmed_at) for o in offers] == [
+        (1, 7400, ("TR", "MM"), 1, "round_trip", None, 7400, "https://kiwi.com/u/1", True, False, AT),
+        (5, 7500, ("BR",), 0, "round_trip", "https://g/5", None, None, None, False, AT)]
+    assert asked == [5]  # Kiwi 確認的行程不再查第二意見
+
+
+def test_google_quote_error_without_fallback_drops_the_candidate():
+    def quote(_):
+        raise RuntimeError("blocked")
+
+    assert confirm_candidates([cand(1)], quote, lambda: AT) == []
+
+
 def test_self_transfer_flag_reaches_the_offer_and_the_digest(make_sub):
     from execution.price_check.services.digest_composer import compose_digest
 

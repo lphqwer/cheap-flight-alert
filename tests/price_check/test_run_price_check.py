@@ -253,6 +253,31 @@ def test_google_scan_failure_switches_the_round_to_kiwi_scan(db, tmp_path):
     assert any("改由 Kiwi 掃描" in line for line in logs)
 
 
+def test_dry_run_uses_kiwi_confirmation_and_fails_when_every_confirmation_errors(db, tmp_path):
+    # 2026-12-07 核准：試跑與正式路徑一致
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    class Blocked(BlockedGoogle):
+        def quote(self, *a):
+            raise RuntimeError("SearchParseError: no ds:1 payload")
+
+    class Kiwi(FakeClient):
+        def __init__(self, answer):
+            super().__init__({})
+            self.answer = answer
+
+        def quote(self, *a):
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    files = _run(db, tmp_path, Blocked({}), Kiwi(KiwiQuote(7300, "https://kiwi.com/u/d", False, ("TR",), 0)))
+    text = files[0].read_text(encoding="utf-8")
+    assert "確認來源：Kiwi" in text and "Kiwi 訂票：https://kiwi.com/u/d" in text and "Google Flights：" not in text
+    with pytest.raises(RuntimeError, match="即時確認都因錯誤失敗"):
+        _run(db, tmp_path, Blocked({}), Kiwi(ConnectionError("kiwi down")))
+
+
 def test_round_fails_when_google_and_kiwi_scans_both_fail(db, tmp_path):
     with pytest.raises(RuntimeError):
         _run(db, tmp_path, BlockedGoogle(QUOTES), BlockedGoogle({}))

@@ -39,7 +39,7 @@ class ConfirmedOffer:
     airlines: tuple[str, ...]  # IATA 代碼，例如 ("IT",)
     stops: int  # 實際轉機次數（去回取較多者）；0＝直飛
     ticket_type: Literal["round_trip", "two_one_way"]
-    google_url: str  # 來回票的行程連結；兩張單程時為去程
+    google_url: str | None  # 來回票的行程連結；兩張單程時為去程；None＝Google 報價失敗、由 Kiwi 確認（2026-12-07 核准）
     confirmed_at: datetime  # 含時區
     kiwi_price: int | None = None  # 第二意見；Kiwi 查無結果或查詢失敗時三個 kiwi_ 欄位皆為 None
     kiwi_url: str | None = None

@@ -62,6 +62,17 @@ def test_self_transfer_warning_names_its_source_and_appears_once(make_sub, googl
     assert f"   ⚠ 自行轉機（{label}）：{WARNING_TAIL}" in text
 
 
+def test_kiwi_confirmed_offer_is_labelled_and_has_no_google_link(make_sub):
+    # 2026-12-07 核准：Google 報價失敗由 Kiwi 確認的行程，信中標明，不得看起來像 Google Flights 價格
+    o = offer(7400, 10000, airlines=("TR",), google_url=None, kiwi_price=7400, kiwi_url="https://kiwi.com/u/k",
+              kiwi_self_transfer=True)
+    text = compose_digest(make_sub(), [o], BASE, "t").text
+    assert "確認來源：Kiwi（Google Flights 本輪無法查詢，價格為 Kiwi 報價）" in text
+    assert "Kiwi 訂票：https://kiwi.com/u/k" in text and text.count("https://kiwi.com/u/k") == 1  # 不重複附第二意見
+    assert "Google Flights：" not in text and "Kiwi：NT$" not in text
+    assert "NT$7,400" in text and "⚠ 自行轉機（Kiwi 的票）" in text
+
+
 def test_lcc_note_only_for_low_cost_carriers(make_sub):
     assert "托運行李" in compose_digest(make_sub(), [offer(5000, 10000, airlines=("MM",))], BASE, "t").text
 
