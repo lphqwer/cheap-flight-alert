@@ -31,5 +31,5 @@ def confirm_candidates(
         if q is None or discount_pct(q.price, c.typical_price) < c.min_threshold_pct:
             continue
         offers.append(ConfirmedOffer(c.trip, q.price, c.typical_price, q.airlines, q.stops, q.ticket_type, q.google_url,
-                                     clock(), google_return_url=q.google_return_url))
+                                     clock(), self_transfer=q.self_transfer, google_return_url=q.google_return_url))
     return offers

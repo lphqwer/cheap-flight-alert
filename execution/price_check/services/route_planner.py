@@ -11,7 +11,8 @@
 
 字串約定（全部查價模組共用）
 - 出發機場群：``origins`` 的機場代碼字串，例如 ``"TPE,TSA"``、``"RMQ"``、``"KHH"``。
-- 城市：``Destination.city``，同時用於行程鍵的「目的地城市」與信件顯示。
+- 城市：``Destination.city``，必須唯一（``run_price_check`` 放 ``destinations.city_code``），用於行程鍵的「目的地城市」；
+  信件顯示名稱另由 ``digest_composer`` 的 ``city_names`` 對應。
 - 轉機類別：``"nonstop"``（直飛）或 ``"one_stop"``（最多 1 次轉機，含直飛）。
 """
 

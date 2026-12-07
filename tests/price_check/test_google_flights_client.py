@@ -42,7 +42,7 @@ class FakeFlights(SearchFlights):
     def search(self, filters, top_n=5, currency=None, language=None, country=None):
         segs = filters.flight_segments
         kind = filters.trip_type.name if len(segs) == 2 else ("OUT" if segs[0].departure_airport[0][0].name == "TPE" else "BACK")
-        self.calls.append((kind, [s.travel_date for s in segs], filters.stops.name))
+        self.calls.append((kind, [s.travel_date for s in segs], filters.stops.name, filters.sort_by.name))
         return self.answers[kind]
 
 
@@ -82,6 +82,7 @@ def test_quote_round_trip_cheaper_than_two_one_ways():
 
     assert [c[0] for c in flights.calls] == ["ROUND_TRIP", "OUT", "BACK"]
     assert flights.calls[0][1] == ["2027-01-13", "2027-01-17"] and flights.calls[0][2] == "NON_STOP"
+    assert {c[3] for c in flights.calls} == {"CHEAPEST"}  # fli 依此排序後才展開前 N 個去程
     assert sleeps == [4, 4]
     assert q.price == 11109 and q.ticket_type == "round_trip" and q.airlines == ("GK",) and q.stops == 0
     assert q.google_url.startswith("https://www.google.com/travel/flights/booking?tfs=") and "curr=TWD" in q.google_url
@@ -101,6 +102,41 @@ def test_quote_open_jaw_skips_round_trip_query():
     q = client.quote("TPE,TSA", "NRT,HND", "KHH", date(2027, 1, 13), date(2027, 1, 17), "nonstop")
     assert [c[0] for c in flights.calls] == ["OUT", "BACK"]
     assert q.ticket_type == "two_one_way"
+
+
+def _at(f, day, hour=None):
+    """把航班平移到指定日期（hour 指定時改為該時起飛），保留飛行時間。"""
+    start = f.legs[0].departure_datetime
+    target = start.replace(year=day.year, month=day.month, day=day.day, hour=start.hour if hour is None else hour)
+    shift = target - start
+    legs = [leg.model_copy(update={"departure_datetime": leg.departure_datetime + shift,
+                                   "arrival_datetime": leg.arrival_datetime + shift}) for leg in f.legs]
+    return f.model_copy(update={"legs": legs})
+
+
+def test_one_day_trip_only_pairs_a_return_departing_after_outbound_arrives():
+    day = date(2027, 1, 13)
+    out = [_at(f, day) for f in OUT]  # 最早抵達 16:55 之後
+    back = [_at(f, day) for f in BACK]  # 全部在 13:00 前起飛，接不上
+    client, _, _ = make(flights=FakeFlights(None, out, back))
+    assert client.quote("TPE,TSA", "NRT,HND", "TPE,TSA", day, day, "nonstop") is None
+
+    late = _at(BACK[0], day, hour=23).model_copy(update={"price": 9000.0})
+    client, _, _ = make(flights=FakeFlights(None, out, back + [late]))
+    q = client.quote("TPE,TSA", "NRT,HND", "TPE,TSA", day, day, "nonstop")
+    assert q.price == 6913 + 9000 and q.ticket_type == "two_one_way"
+
+
+@pytest.mark.parametrize("which", ["out", "back", "round"])
+def test_self_transfer_flag_is_kept(which):
+    def st(f):
+        return f.model_copy(update={"self_transfer": True})
+    out = [st(f) for f in OUT] if which == "out" else OUT
+    back = [st(f) for f in BACK] if which == "back" else BACK
+    rnd = [tuple(st(f) for f in c) for c in ROUND] if which == "round" else None
+    client, _, _ = make(flights=FakeFlights(rnd, out, back))
+    q = client.quote("TPE,TSA", "NRT,HND", "TPE,TSA", date(2027, 1, 13), date(2027, 1, 17), "nonstop")
+    assert q.self_transfer is True and q.ticket_type == ("round_trip" if which == "round" else "two_one_way")
 
 
 @pytest.mark.parametrize("out,back", [(None, BACK), (OUT, None)])

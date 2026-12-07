@@ -34,3 +34,12 @@ def test_keeps_only_candidates_still_found_and_still_cheap_enough():
     first = offers[0]
     assert (first.google_url, first.google_return_url, first.confirmed_at, first.stops) == ("https://g/out", "https://g/back", AT, 0)
     assert first.trip == cand(1).trip  # 行程類型與日期沿用候選
+
+
+def test_self_transfer_flag_reaches_the_offer_and_the_digest(make_sub):
+    from execution.price_check.services.digest_composer import compose_digest
+
+    q = Quote(7500, ("IT",), 0, "two_one_way", "https://g/out", "https://g/back", self_transfer=True)
+    offers = confirm_candidates([cand(1)], lambda _: q, lambda: AT)
+    assert offers[0].self_transfer is True
+    assert "自行轉機" in compose_digest(make_sub(), offers, "https://s", "t").text

@@ -5,6 +5,7 @@
 - ``offers``：``subscription_matcher.match_offers`` 的結果（不可為空）；本函式依便宜 % 由高到低排序。
 - ``site_base_url``：網站根網址（``SITE_BASE_URL``），結尾斜線可有可無。
 - ``manage_token``：該訂閱者的管理 token 明文，只在記憶體中使用，不得寫入 Log。
+- ``city_names``：選填 ``{城市鍵: 顯示名稱}``（例如 ``{"TYO": "東京"}``）；沒有對應時直接顯示城市鍵。
 
 輸出 ``Digest``
 - ``to``、``subject``、``text``（純文字內文；Gmail 會自動把網址變成連結）。
@@ -19,7 +20,7 @@ Google Flights 連結（兩張單程時去回各一）、確認時間（台灣�
 自行轉機加警告；任一航空公司代碼屬於 ``LOW_COST_CARRIERS`` 時提醒可能不含托運行李。
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
@@ -61,10 +62,10 @@ def _day(d) -> str:
     return f"{d.isoformat()}（{WEEKDAYS[d.weekday()]}）"
 
 
-def _offer_lines(i: int, o: ConfirmedOffer) -> list[str]:
+def _offer_lines(i: int, o: ConfirmedOffer, city_names: Mapping[str, str]) -> list[str]:
     t = o.trip.trip_type
     lines = [
-        f"{i}. {_place(t.origin)} → {t.city} → {_place(t.return_origin)}",
+        f"{i}. {_place(t.origin)} → {city_names.get(t.city, t.city)} → {_place(t.return_origin)}",
         f"   去程：{_day(o.trip.depart)}　回程：{_day(o.trip.return_date)}，共 {o.trip.days} 天",
         f"   航空公司：{'、'.join(o.airlines)}｜{'直飛' if o.stops == 0 else f'轉機 {o.stops} 次'}",
         f"   價格：NT${o.price:,}（一般價格 NT${o.typical_price:,.0f}，便宜 {int(o.discount_pct)}%）",
@@ -84,16 +85,17 @@ def _offer_lines(i: int, o: ConfirmedOffer) -> list[str]:
     return lines
 
 
-def compose_digest(sub: Subscription, offers: Iterable[ConfirmedOffer], site_base_url: str, manage_token: str) -> Digest:
+def compose_digest(sub: Subscription, offers: Iterable[ConfirmedOffer], site_base_url: str, manage_token: str,
+                   city_names: Mapping[str, str] = {}) -> Digest:  # noqa: B006 唯讀
     ranked = sorted(offers, key=lambda o: (-o.discount_pct, o.price, o.trip.key))
     if not ranked:
         raise ValueError("彙整信至少需要一個行程")
     manage_url, unsubscribe_url = manage_links(site_base_url, manage_token)
     top = ranked[0]
-    subject = f"便宜機票通知：{len(ranked)} 個行程，{top.trip.trip_type.city} NT${top.price:,} 起（便宜 {int(top.discount_pct)}%）"
+    subject = f"便宜機票通知：{len(ranked)} 個行程，{city_names.get(top.trip.trip_type.city, top.trip.trip_type.city)} NT${top.price:,} 起（便宜 {int(top.discount_pct)}%）"
     body = [f"您好，本次查價找到 {len(ranked)} 個符合您條件、且已即時確認的便宜行程（依便宜程度排序）：", ""]
     for i, o in enumerate(ranked, 1):
-        body += [*_offer_lines(i, o), ""]
+        body += [*_offer_lines(i, o, city_names), ""]
     body += [
         "價格與座位以訂票頁為準：確認後到您開啟訂票頁之間，仍可能售完或變價。",
         "",

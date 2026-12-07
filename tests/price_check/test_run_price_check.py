@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import re
@@ -9,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from execution.price_check.integrations.google_flights_client import Quote
-from execution.price_check.repositories.local_d1_repository import LocalD1Repository
+from execution.price_check.repositories.local_d1_repository import LocalD1Repository, miniflare_file_name, wrangler_database_id
 from execution.price_check.run_price_check import main, parse_args, run_dry
 
 MIGRATIONS = Path(__file__).parents[2] / "migrations"
@@ -77,10 +76,11 @@ def test_dry_run_scans_only_subscribed_legs_and_writes_confirmed_offers_to_outbo
     assert "確認時間：2026-12-07 09:30（台灣時間）" in text
     assert "2027-01-15" not in text and "2027-01-20" not in text and "tfs=late" not in text
 
-    token = re.search(r"/manage\?token=([A-Za-z0-9_-]{43})\n", text).group(1)
-    assert text.count(f"{SITE}/manage?token={token}") == 3  # 管理、取消、List-Unsubscribe
-    rows = db.query("SELECT token_hash, subscriber_id, created_at FROM manage_tokens")
-    assert rows == [{"token_hash": hashlib.sha256(token.encode()).hexdigest(), "subscriber_id": 1, "created_at": "2026-12-07T01:17:00Z"}]
+    assert "台北（TPE,TSA） → 東京 → 台北（TPE,TSA）" in text and "東京 NT$7,500 起" in text  # 鍵用 city_code，信中顯示中文名
+    # 試跑不產生真 token：連結只有無效的預覽佔位值，manage_tokens 不寫入
+    assert text.count(f"{SITE}/manage?token=dry-run-preview") == 3  # 管理、取消、List-Unsubscribe
+    assert re.findall(r"token=([^&\s>]+)", text) == ["dry-run-preview"] * 3
+    assert db.query("SELECT * FROM manage_tokens") == []
 
     latest = db.query("SELECT direction, origin_id, stops, source, prices_json, scanned_at FROM leg_calendars_latest ORDER BY direction")
     assert [(r["direction"], r["origin_id"], r["stops"], r["source"], r["scanned_at"]) for r in latest] == [
@@ -128,20 +128,40 @@ def test_quote_error_drops_only_that_candidate(db, tmp_path):
     assert any("即時確認失敗" in line and "2027-01-10" in line for line in logs)
 
 
+def test_cities_with_the_same_chinese_name_stay_separate(db, tmp_path):
+    for code in ("PDX", "PWM"):
+        db.query("INSERT INTO destinations (country_code, country_name_zh, country_sort, city_code, city_name_zh, airport_codes,"
+                 " sort_order) VALUES ('US', '美國', 99, ?, '波特蘭', ?, 1)", [code, code])
+    pdx = db.query("SELECT id FROM destinations WHERE city_code = 'PDX'")[0]["id"]
+    db.query("DELETE FROM subscriber_destinations WHERE subscriber_id = 1")
+    db.query("INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) VALUES (1, 'US', ?)", [pdx])
+    client = FakeClient({})
+    run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    assert sorted(q[1:3] for q in client.queries if q[0] == "scan") == [("PDX", "TPE,TSA"), ("TPE,TSA", "PDX")]
+    assert {r["destination_id"] for r in db.query("SELECT destination_id FROM leg_calendars_latest")} == {pdx}
+
+
 def test_no_offers_writes_no_mail_and_no_token(db, tmp_path):
     files = run_dry(db, FakeClient({}), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
     assert files == [] and db.query("SELECT * FROM manage_tokens") == []
 
 
-def test_local_d1_picks_the_most_recently_used_wrangler_file(tmp_path):
+def test_local_d1_uses_the_file_wrangler_derives_from_database_id(tmp_path):
+    # 實測：wrangler 對 database_id 146e13d7-… 建立的本機檔名就是 109edebb…
+    assert miniflare_file_name("146e13d7-9cea-413a-b0d5-79968372244d") == \
+        "109edebb79f19ce408daa5f5a74945e72aae15ad806024c2f61d9001c5acfae4.sqlite"
+    assert wrangler_database_id() == "146e13d7-9cea-413a-b0d5-79968372244d"  # backend/wrangler.toml
     d1 = tmp_path / "databases/v3/d1/miniflare-D1DatabaseObject"
     d1.mkdir(parents=True)
-    for name, mtime in [("metadata.sqlite", 300), ("old.sqlite", 100), ("current.sqlite", 200)]:
+    current, stale = miniflare_file_name("current-id"), miniflare_file_name("stale-id")
+    for name, mtime in [(current, 100), (stale, 200)]:  # 舊庫較新也不會被選中
         (d1 / name).touch()
         os.utime(d1 / name, (mtime, mtime))
-    assert LocalD1Repository.from_data_root(tmp_path).path == d1 / "current.sqlite"
+    assert LocalD1Repository.from_data_root(tmp_path, "current-id").path == d1 / current
     with pytest.raises(RuntimeError):
-        LocalD1Repository.from_data_root(tmp_path / "empty")
+        LocalD1Repository.from_data_root(tmp_path, "missing-id")
+    assert sorted(p.name for p in d1.iterdir()) == sorted([current, stale])  # 找不到時不建立新檔
 
 
 def test_parses_slot_and_dry_run():

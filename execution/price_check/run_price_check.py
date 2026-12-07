@@ -7,10 +7,8 @@
 """
 
 import argparse
-import hashlib
 import json
 import os
-import secrets
 import sys
 import time
 from collections.abc import Callable
@@ -26,6 +24,7 @@ from execution.price_check.services.subscription_matcher import TAIPEI, Notifica
 from execution.price_check.services.typical_price_calculator import typical_prices
 
 LOCAL_SITE = "http://localhost:8787"  # wrangler dev 預設網址；未設 SITE_BASE_URL 時信中連結指向本機
+DRY_RUN_TOKEN = "dry-run-preview"  # 不是 43 字元 token、manage_tokens 也沒有它的雜湊，連結必定無效
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -39,11 +38,11 @@ def _iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def load_destinations(db) -> tuple[list[Destination], dict[str, tuple[int, str]]]:
-    """回傳 (目的地清單, {城市: (destination_id, 機場代碼)})；國家以 country_code 表示。"""
-    rows = db.query("SELECT id, country_code, city_name_zh, airport_codes, enabled FROM destinations")
-    return ([Destination(r["country_code"], r["city_name_zh"], r["airport_codes"], bool(r["enabled"])) for r in rows],
-            {r["city_name_zh"]: (r["id"], r["airport_codes"]) for r in rows})
+def load_destinations(db) -> tuple[list[Destination], dict[str, dict]]:
+    """回傳 (目的地清單, {city_code: 該列})。城市以唯一的 city_code 識別（行程鍵也用它），中文名只供信件顯示。"""
+    rows = db.query("SELECT id, country_code, city_code, city_name_zh, airport_codes, enabled FROM destinations")
+    return ([Destination(r["country_code"], r["city_code"], r["airport_codes"], bool(r["enabled"])) for r in rows],
+            {r["city_code"]: r for r in rows})
 
 
 def load_subscriptions(db) -> list[Subscription]:
@@ -54,12 +53,12 @@ def load_subscriptions(db) -> list[Subscription]:
         origins.setdefault(r["subscriber_id"], []).append(r["airport_codes"])
     countries: dict[int, list[str]] = {}
     cities: dict[int, list[str]] = {}
-    for r in db.query("SELECT sd.subscriber_id, sd.country_code, d.city_name_zh FROM subscriber_destinations sd"
+    for r in db.query("SELECT sd.subscriber_id, sd.country_code, d.city_code FROM subscriber_destinations sd"
                       " LEFT JOIN destinations d ON d.id = sd.destination_id"):
-        if r["city_name_zh"] is None:  # destination_id 為 NULL＝勾整個國家
+        if r["city_code"] is None:  # destination_id 為 NULL＝勾整個國家
             countries.setdefault(r["subscriber_id"], []).append(r["country_code"])
         else:
-            cities.setdefault(r["subscriber_id"], []).append(r["city_name_zh"])
+            cities.setdefault(r["subscriber_id"], []).append(r["city_code"])
     ranges: dict[int, list[tuple[date, date]]] = {}
     for r in db.query("SELECT subscriber_id, start_date, end_date FROM subscriber_date_ranges"):
         ranges.setdefault(r["subscriber_id"], []).append((date.fromisoformat(r["start_date"]), date.fromisoformat(r["end_date"])))
@@ -80,11 +79,11 @@ def load_notifications(db) -> list[Notification]:
 
 
 def save_calendar(db, leg: Leg, prices: dict[date, int], origin_ids: dict[str, str],
-                  cities: dict[str, tuple[int, str]], scan_date: date, scanned_at: str) -> None:
+                  cities: dict[str, dict], scan_date: date, scanned_at: str) -> None:
     """寫入最新價格表；同一台灣日期的第一輪另存每日歷史（之後同日的輪次不覆蓋）。"""
     outbound = leg.departure in origin_ids
     origin, city = (leg.departure, leg.arrival) if outbound else (leg.arrival, leg.departure)
-    key = ["outbound" if outbound else "return", origin_ids[origin], cities[city][0], leg.stops]
+    key = ["outbound" if outbound else "return", origin_ids[origin], cities[city]["id"], leg.stops]
     prices_json = json.dumps({d.isoformat(): p for d, p in sorted(prices.items())}, separators=(",", ":"))
     db.query("INSERT INTO leg_calendars_latest (direction, origin_id, destination_id, stops, source, prices_json, scanned_at)"
              " VALUES (?, ?, ?, ?, 'google', ?, ?) ON CONFLICT (direction, origin_id, destination_id, stops)"
@@ -104,7 +103,7 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     subs = load_subscriptions(db)
 
     def airports(place: str) -> str:  # 城市→機場代碼；出發機場群原樣
-        return cities[place][1] if place in cities else place
+        return cities[place]["airport_codes"] if place in cities else place
 
     # 1–2. 整理航段、掃描並儲存價格表
     legs = plan_legs(subs, destinations)
@@ -135,18 +134,16 @@ def run_dry(db, client, slot: str, now: datetime, outbox: Path, site_base_url: s
     offers = confirm_candidates(candidates, quote, clock)
     log(f"即時確認後保留 {len(offers)} 個")
 
-    # 7–8. 比對、彙整信寫入 outbox（每封信產生新的管理 token 並寫入本機 D1，信中連結在本機可用）
+    # 7–8. 比對、彙整信寫入 outbox。試跑不產生真的管理 token（明文不得進檔案），連結用無效的預覽佔位值
     notifications = load_notifications(db)
+    city_names = {code: r["city_name_zh"] for code, r in cities.items()}
     outbox.mkdir(parents=True, exist_ok=True)
     files = []
     for sub in subs:
         matched = match_offers(sub, offers, destinations, notifications, now)
         if not matched:
             continue
-        token = secrets.token_urlsafe(32)
-        db.query("INSERT INTO manage_tokens (token_hash, subscriber_id, created_at) VALUES (?, ?, ?)",
-                 [hashlib.sha256(token.encode()).hexdigest(), sub.id, _iso(now)])
-        digest = compose_digest(sub, matched, site_base_url, token)
+        digest = compose_digest(sub, matched, site_base_url, DRY_RUN_TOKEN, city_names)
         headers = {"To": digest.to, "Subject": digest.subject, **digest.headers}
         path = outbox / f"{now.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}_{slot}_subscriber{sub.id}.txt"
         path.write_text("".join(f"{k}: {v}\n" for k, v in headers.items()) + "\n" + digest.text, encoding="utf-8")
@@ -165,11 +162,11 @@ def main(argv: list[str] | None = None) -> int:
         print("試跑需要環境變數 PROJECT_DATA_ROOT（本機 D1 與 outbox 所在）", file=sys.stderr)
         return 2
     from execution.price_check.integrations.google_flights_client import GoogleFlightsClient  # 載入 fli 較慢，用到才載入
-    from execution.price_check.repositories.local_d1_repository import LocalD1Repository
+    from execution.price_check.repositories.local_d1_repository import LocalD1Repository, wrangler_database_id
 
     started = time.monotonic()
     try:
-        db = LocalD1Repository.from_data_root(data_root)
+        db = LocalD1Repository.from_data_root(data_root, wrangler_database_id())
         print(f"本機 D1：{db.path}")
         files = run_dry(db, GoogleFlightsClient(), args.slot, datetime.now(timezone.utc),
                         Path(data_root) / "temporary" / "outbox", os.environ.get("SITE_BASE_URL") or LOCAL_SITE)
