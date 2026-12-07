@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import "../styles/admin.css";
+import { trendXs } from "../components/trend_scale";
 import { newDestinationError } from "../../../shared/destination_validation";
 import {
   adminCall,
@@ -494,23 +495,26 @@ const routeLabel = (r: TrendRoute) =>
 function TrendsSection({ api }: SectionProps) {
   const [routes, setRoutes] = useState<TrendRoute[] | null>(null);
   const [selected, setSelected] = useState("");
-  const [points, setPoints] = useState<{ q: string; points: TrendPoint[] } | null>(null); // 記下所屬航線，快速切換時不顯示舊回應
+  const [points, setPoints] = useState<TrendPoint[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const latest = useRef(""); // 最後選的航線：快速切換時，較慢回來的舊回應（成功或失敗）都不更新畫面
   const { error, load } = useLoad<{ routes: TrendRoute[] }>(api, "price-trends", (body) => setRoutes(body.routes));
   if (!routes) return <Loading error={error} retry={load} />;
   if (routes.length === 0) return <p className="hint">每日歷史價格表還沒有資料。</p>;
 
   async function choose(q: string) {
+    latest.current = q;
     setSelected(q);
     setPoints(null);
     setMsg(null);
     if (!q) return;
     try {
       const r = await api<{ points: TrendPoint[] }>("GET", `price-trends?${q}`);
-      if (r.status === 200) setPoints({ q, points: r.body.points });
+      if (latest.current !== q) return;
+      if (r.status === 200) setPoints(r.body.points);
       else setMsg({ ok: false, text: r.body.message ?? `讀取失敗（${r.status}）` });
     } catch {
-      setMsg({ ok: false, text: "網路連線失敗，請稍後再試。" });
+      if (latest.current === q) setMsg({ ok: false, text: "網路連線失敗，請稍後再試。" });
     }
   }
 
@@ -528,7 +532,7 @@ function TrendsSection({ api }: SectionProps) {
         </select>
       </label>
       <Status msg={msg} />
-      {selected && points?.q === selected && <TrendChart points={points.points} />}
+      {selected && points && <TrendChart points={points} />}
     </div>
   );
 }
@@ -539,9 +543,9 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
   if (priced.length === 0) return <p className="hint">這條航線還沒有價格資料。</p>;
   const W = 600, H = 220, PAD = { l: 64, r: 12, t: 12, b: 28 };
   const lo = Math.min(...priced.map((p) => p.minPriceTwd)), hi = Math.max(...priced.map((p) => p.minPriceTwd));
-  const x = (i: number) => PAD.l + (points.length === 1 ? (W - PAD.l - PAD.r) / 2 : (i * (W - PAD.l - PAD.r)) / (points.length - 1));
+  const xs = trendXs(points.map((p) => p.scanDate), PAD.l, W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (hi === lo ? (H - PAD.t - PAD.b) / 2 : ((hi - v) * (H - PAD.t - PAD.b)) / (hi - lo));
-  const xy = points.flatMap((p, i) => (p.minPriceTwd === null ? [] : [[x(i), y(p.minPriceTwd)] as const]));
+  const xy = points.flatMap((p, i) => (p.minPriceTwd === null ? [] : [[xs[i], y(p.minPriceTwd)] as const]));
   const last = priced.at(-1)!;
   return (
     <figure className="trend">

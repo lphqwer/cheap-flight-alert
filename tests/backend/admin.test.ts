@@ -495,9 +495,18 @@ describe("監控頁", () => {
     ]);
   });
 
-  it("價格走勢：航線參數不完整或不合法 → 400", async () => {
-    const cookie = await login();
-    expect((await call("GET", "/api/admin/price-trends?direction=outbound&originId=taipei", undefined, cookie)).status).toBe(400);
-    expect((await call("GET", "/api/admin/price-trends?direction=up&originId=taipei&destinationId=1&stops=nonstop", undefined, cookie)).status).toBe(400);
+  it.each([
+    ["缺 destinationId（Review B-3）", "direction=outbound&originId=taipei&stops=nonstop"],
+    ["destinationId 空白", "direction=outbound&originId=taipei&destinationId=&stops=nonstop"],
+    ["destinationId 為 0", "direction=outbound&originId=taipei&destinationId=0&stops=nonstop"],
+    ["destinationId 非整數", "direction=outbound&originId=taipei&destinationId=1.5&stops=nonstop"],
+    ["缺 originId", "direction=outbound&destinationId=1&stops=nonstop"],
+    ["originId 空白", "direction=outbound&originId=&destinationId=1&stops=nonstop"],
+    ["缺 stops", "direction=outbound&originId=taipei&destinationId=1"],
+    ["direction 不合法", "direction=up&originId=taipei&destinationId=1&stops=nonstop"],
+  ])("價格走勢：%s → 400", async (_name, query) => {
+    const res = await call("GET", `/api/admin/price-trends?${query}`, undefined, await login());
+    expect(res.status).toBe(400);
+    expect((await res.json<any>()).message).toBe("請選擇航線");
   });
 });

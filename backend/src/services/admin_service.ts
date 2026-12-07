@@ -133,10 +133,11 @@ export const TREND_DAYS = 365;
  * 查詢參數不完整或不合法 → 驗證失敗。
  */
 export async function priceTrend(db: D1Database, q: URLSearchParams): Promise<Saved<{ scanDate: string; minPriceTwd: number | null }[]>> {
-  const direction = q.get("direction"), originId = q.get("originId"), stops = q.get("stops");
-  const destinationId = Number(q.get("destinationId"));
-  if (!["outbound", "return"].includes(direction!) || !originId || !isInt(destinationId) || !["nonstop", "one_stop"].includes(stops!))
+  const direction = q.get("direction"), originId = q.get("originId"), stops = q.get("stops"), rawId = q.get("destinationId");
+  // 先驗原始字串：缺參數時 get 回 null，而 Number(null) 是 0（Review B-3）
+  if (!["outbound", "return"].includes(direction!) || !originId || !/^[1-9]\d{0,9}$/.test(rawId ?? "") || !["nonstop", "one_stop"].includes(stops!))
     return { ok: false, message: "請選擇航線" };
+  const destinationId = Number(rawId);
   const rows = await listLegDaily(db, { direction: direction!, originId, destinationId, stops: stops! }, TREND_DAYS);
   return {
     ok: true,
