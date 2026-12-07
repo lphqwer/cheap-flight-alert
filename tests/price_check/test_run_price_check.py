@@ -170,20 +170,24 @@ def _kiwi_body(name):
     return json.loads((Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8"))["structured_content"]
 
 
-def _kiwi(*bodies):
-    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
-
-    queue = list(bodies)
-    return KiwiMcpClient(call=lambda args: queue.pop(0), sleep=lambda _: None, log=lambda _: None)
-
-
 def _run(db, tmp_path, client, kiwi, logs=None):
     return run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED,
                    log=(logs.append if logs is not None else lambda _: None), kiwi=kiwi)
 
 
 def test_confirmed_offer_carries_kiwi_price_and_link_into_the_dry_run_mail(db, tmp_path):
-    result = _run(db, tmp_path, FakeClient(QUOTES), _kiwi(_kiwi_body("kiwi_search_flight_roundtrip.json")))
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiMcpClient
+
+    # 錄好的 TPE→NRT 12/25~12/30 回應，日期改成本測試唯一確認保留的候選（台北往返東京 2027-01-10~01-12）
+    raw = json.dumps(_kiwi_body("kiwi_search_flight_roundtrip.json"))
+    body = json.loads(raw.replace("2026-12-25", "2027-01-10").replace("2026-12-30", "2027-01-12"))
+    calls = []
+    kiwi = KiwiMcpClient(call=lambda args: calls.append(args) or body, sleep=lambda _: None, log=lambda _: None)
+    result = _run(db, tmp_path, FakeClient(QUOTES), kiwi)
+
+    # 主流程傳給 Kiwi 的航線、日期、轉機類別與候選一致（Review r1 B-2）
+    assert [(a["flyFrom"], a["flyTo"], a["departureDate"], a["returnDate"], a["max_sector_stopovers"]) for a in calls] == [
+        ("TPE,TSA", "NRT,HND", "10/01/2027", "12/01/2027", 0)]
     assert [(o.kiwi_price, o.kiwi_url, o.kiwi_self_transfer) for o in result.offers] == [(8292, "https://kiwi.com/u/vdcktntg4g", False)]
     text = result.files[0].read_text(encoding="utf-8")
     assert "Kiwi：NT$8,292　https://kiwi.com/u/vdcktntg4g" in text and "自行轉機" not in text
@@ -191,8 +195,18 @@ def test_confirmed_offer_carries_kiwi_price_and_link_into_the_dry_run_mail(db, t
 
 
 def test_kiwi_self_transfer_adds_the_warning(db, tmp_path):
-    kiwi = _kiwi(_kiwi_body("kiwi_search_flight_self_transfer.json"), _kiwi_body("kiwi_search_flight_self_transfer_disallowed.json"))
-    result = _run(db, tmp_path, FakeClient(QUOTES), kiwi)
+    from execution.price_check.integrations.kiwi_mcp_client import KiwiQuote
+
+    db.query("UPDATE subscribers SET stops = 'one_stop' WHERE id = 1")
+    asked = []
+
+    class Kiwi:  # 自行轉機的判定由 test_kiwi_mcp_client 以 fixture 測試；這裡驗證主流程的參數與信件
+        def quote(self, *args):
+            asked.append(args)
+            return KiwiQuote(7200, "https://kiwi.com/u/st", True)
+
+    result = _run(db, tmp_path, FakeClient(QUOTES), Kiwi())
+    assert asked == [("TPE,TSA", "NRT,HND", "TPE,TSA", date(2027, 1, 10), date(2027, 1, 12), "one_stop")]
     assert result.offers[0].kiwi_self_transfer is True and result.offers[0].self_transfer is False
     assert result.files[0].read_text(encoding="utf-8").count("⚠ 自行轉機") == 1
 

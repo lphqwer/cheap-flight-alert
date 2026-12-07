@@ -1,6 +1,7 @@
 """Kiwi 介接：直接以 MCP 呼叫 ``https://mcp.kiwi.com`` 的 ``search-flight``；Kiwi 回應欄位只出現在這一層。
 
 - ``quote``：確切日期的來回票（第二意見），回傳最低價的 ``KiwiQuote``；查無結果回傳 ``None``。
+  只採用去程、回程起飛日（當地日期）與查詢相同的行程，避免附上其他日期的訂票連結。
   開口行程（A 出 B 回）``search-flight`` 只能查回到出發地的來回票，不查、回傳 ``None``。
   Kiwi 回應沒有自行轉機欄位：最低價行程有轉機時，以 ``allow_self_transfer=false`` 再查一次，
   不在結果中＝自行轉機（不允許自行轉機的結果是允許時的子集，最低價若不是自行轉機必定也在其中）。
@@ -81,7 +82,9 @@ class KiwiMcpClient:
         args = {"flyFrom": origin, "flyTo": dest, "departureDate": _dmy(depart), "returnDate": _dmy(back),
                 "max_sector_stopovers": MAX_STOPOVERS[stops]}
         describe = f"來回 {origin}→{dest} {stops} {depart}~{back}"
-        items = [i for i in self._search(describe, args) if i.get("bookingUrl")]
+        items = [i for i in self._search(describe, args) if i.get("bookingUrl")
+                 and (i["outbound"].get("departureTime") or "")[:10] == depart.isoformat()
+                 and ((i.get("inbound") or {}).get("departureTime") or "")[:10] == back.isoformat()]
         if not items:
             return None
         best = min(items, key=lambda i: i["price"])

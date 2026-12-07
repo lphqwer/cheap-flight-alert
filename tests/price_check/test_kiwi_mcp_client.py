@@ -61,6 +61,12 @@ def test_quote_none_when_no_itineraries_or_open_jaw():
     assert call.args == []  # 開口行程不查
 
 
+def test_quote_ignores_itineraries_on_other_dates():
+    # Review r1 B-2：回應的去回日期與查詢不符時不可附上其訂票連結（fixture 為 12/25~12/30）
+    for depart, back in [(date(2027, 1, 10), date(2027, 1, 12)), (date(2026, 12, 25), date(2026, 12, 31))]:
+        assert _client(FakeCall(ROUND)).quote("TPE", "NRT", "TPE", depart, back, "nonstop") is None
+
+
 def test_error_response_raises():
     with pytest.raises(KiwiError):
         _client(FakeCall({**ROUND, "error": "rate limited"})).quote("TPE", "NRT", "TPE", date(2026, 12, 25), date(2026, 12, 30), "nonstop")

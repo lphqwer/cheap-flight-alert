@@ -47,10 +47,19 @@ def test_sorted_by_discount_and_plain_offer_has_no_optional_notes(make_sub):
     assert "價格與座位以訂票頁為準" in d.text
 
 
-@pytest.mark.parametrize("google_st, kiwi_st", [(False, True), (True, True), (True, None)])
-def test_self_transfer_warning_from_google_or_kiwi_appears_once(make_sub, google_st, kiwi_st):
+WARNING_TAIL = "這是兩張不同的票拼成的行程，前段延誤導致趕不上後段時，航空公司不負責。"
+
+
+@pytest.mark.parametrize("google_st, kiwi_st, label", [
+    (True, False, "Google Flights 的票"), (True, None, "Google Flights 的票"),
+    (False, True, "Kiwi 的票"), (True, True, "Google Flights 與 Kiwi 的票"),
+])
+def test_self_transfer_warning_names_its_source_and_appears_once(make_sub, google_st, kiwi_st, label):
+    # Review r1 B-4／A-3：警告標明適用的票源，只出現一次
     o = offer(7000, 10000, kiwi_price=6900, kiwi_url="https://kiwi.com/u/a", self_transfer=google_st, kiwi_self_transfer=kiwi_st)
-    assert compose_digest(make_sub(), [o], BASE, "t").text.count("⚠ 自行轉機") == 1
+    text = compose_digest(make_sub(), [o], BASE, "t").text
+    assert text.count("⚠ 自行轉機") == 1
+    assert f"   ⚠ 自行轉機（{label}）：{WARNING_TAIL}" in text
 
 
 def test_lcc_note_only_for_low_cost_carriers(make_sub):
