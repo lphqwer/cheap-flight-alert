@@ -20,12 +20,12 @@ on:
 permissions:
   contents: read
 
-# 同一時段（slot）的執行不並行：GitHub 每個 group 最多 1 個執行中＋1 個等待中，新的等待者會取代舊的。
-# 依 slot 分組：等待中的重試若被同 slot 的手動執行取代，那次手動執行就做重試該做的事。誰先誰後都不影響正確性——
-# 程式開始時依 runs 表決定第幾次嘗試、已成功則直接結束，不依排隊順序或觸發方式辨識主排程／重試。
+# 全部執行（兩個 slot、排程與手動）共用一個 group，一次只跑一輪：兩輪不會讀到同一份寄信紀錄而重複寄或超過每日上限。
+# queue: max 讓最多 100 個等待中的執行排隊，不會互相取代（預設 single 只留 1 個，等待中的重試可能被取代）。
+# GitHub 文件註明排隊順序不保證；程式開始時依 runs 表決定第幾次嘗試、已成功則直接結束，不依排隊順序或觸發方式辨識主排程／重試。
 concurrency:
-  group: price-check-${{ inputs.slot || ((github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *') && 'morning' || 'evening') }}
-  cancel-in-progress: false
+  group: price-check
+  queue: max  # GitHub 規定不可再設定取消執行中的 run（cancel-in-progress）
 
 jobs:
   price-check:

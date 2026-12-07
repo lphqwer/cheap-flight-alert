@@ -50,7 +50,7 @@
 
 ## 查價正式執行（Ticket 06 決定）
 
-- 排程：`.github/workflows/price-check.yml`（UTC 01:17／11:17 主排程、01:47／11:47 重試；`concurrency` 依 slot 分組，同一時段不並行；不依排隊順序辨識主排程／重試）。workflow 只決定 `--slot`；第幾次嘗試、是否略過、是否通知都由程式依 `runs` 判斷（`services/run_health_monitor.py`）。
+- 排程：`.github/workflows/price-check.yml`（UTC 01:17／11:17 主排程、01:47／11:47 重試；`concurrency` 全域一組 `price-check`＋`queue: max`：任何兩輪都不並行，避免同時讀到同一份寄信紀錄而重複寄或超過每日上限；等待中的執行最多排 100 個、不互相取代。GitHub 不保證排隊順序，所以不依順序辨識主排程／重試）。workflow 只決定 `--slot`；第幾次嘗試、是否略過、是否通知都由程式依 `runs` 判斷（`services/run_health_monitor.py`）。
 - `runs`：每次執行一列，`attempt`＝同一 `slot_date`＋`slot` 已有的最大 attempt＋1；該時段已有 `success` 時寫一列 `skipped` 後結束。時段失敗＝有紀錄但沒有 `success`。第 2 次嘗試失敗、且上一個時段也失敗時寄失敗通知給 `ADMIN_EMAIL`。`source` 目前固定 `google`（Kiwi 屬 Ticket 07）。`stats_json` 含 `duration_s`、`legs`、`candidates`、`offers`、`mail_sent`、`mail_failed`、`scan_months`、`quote_failed`。
 - `run_events` 只經 `execution/price_check/run_event_logger.py` 寫入；訊息一律經 `redact`（email 遮罩、`token=` 值與機密值換成 `***`）；寫入失敗只印到 Actions 紀錄、不中止本輪。即時確認失敗每輪彙總成一筆 WARNING（`quote_failed`）。掃描例外在呼叫邊界標 `source`（google），不靠例外模組名。每輪收尾刪除 90 天前的紀錄。
 - 寄信：`integrations/gmail_smtp_sender.py`（smtplib 465，同一輪共用一條連線）。寄信**前**以單一陳述式寫入整封信的 `notifications`（同一封共用 `digest_id`、`sent_at`），寄送失敗才刪除——同一行程鍵寧可少寄、不重寄；紀錄寫不進去就不寄。有任何一封寄送失敗，該輪記為 `failed`，重試時只補寄沒寄成的。

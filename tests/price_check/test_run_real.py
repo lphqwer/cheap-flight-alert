@@ -264,6 +264,7 @@ def test_workflow_schedules_main_and_retry_runs_in_utc():
     slot = ("inputs.slot || ((github.event.schedule == '17 1 * * *' || github.event.schedule == '47 1 * * *')"
             " && 'morning' || 'evening')")
     assert f"SLOT: ${{{{ {slot} }}}}" in text
-    # B-2：同一 slot 一組（主排程、重試、同 slot 手動執行不並行），不同 slot 互不取代
-    assert f"group: price-check-${{{{ {slot} }}}}" in text and "cancel-in-progress: false" in text
+    # 全域一組＋排隊：兩個 slot 不並行（不重複寄、不超過每日上限），等待中的執行不被取代
+    assert re.search(r"^concurrency:\n  group: price-check\n  queue: max\b", text, re.MULTILINE)
+    assert "cancel-in-progress: true" not in text
     assert "--slot \"$SLOT\"" in text and "--dry-run" not in text
