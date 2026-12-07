@@ -85,13 +85,22 @@ export interface ManagedSubscription {
   email: string;
   status: SubscriberStatus;
   conditions: SubscriptionConditions;
+  unavailableDestinations: string[]; // 已選但已下架的目的地名稱（公開選項只含啟用中的，管理頁無從得知名稱）
 }
 
 /** 管理頁讀取：訂閱者 email、狀態與全部條件 */
 export async function getManagedSubscription(db: D1Database, id: number): Promise<ManagedSubscription | null> {
   const [sub, dests, origins, ranges] = await db.batch<Record<string, any>>([
     db.prepare("SELECT email, status, threshold_pct, max_price_twd, stops, min_days, max_days, any_time FROM subscribers WHERE id = ?").bind(id),
-    db.prepare("SELECT country_code, destination_id FROM subscriber_destinations WHERE subscriber_id = ? ORDER BY id").bind(id),
+    db
+      .prepare(
+        `SELECT sd.country_code, sd.destination_id, c.city_name_zh AS city, c.enabled AS city_enabled,
+           (SELECT d.country_name_zh FROM destinations d WHERE d.country_code = sd.country_code LIMIT 1) AS country,
+           EXISTS (SELECT 1 FROM destinations d WHERE d.country_code = sd.country_code AND d.enabled = 1) AS country_enabled
+         FROM subscriber_destinations sd LEFT JOIN destinations c ON c.id = sd.destination_id
+         WHERE sd.subscriber_id = ? ORDER BY sd.id`,
+      )
+      .bind(id),
     db.prepare("SELECT origin_id FROM subscriber_origins WHERE subscriber_id = ? ORDER BY origin_id").bind(id),
     db.prepare("SELECT start_date, end_date FROM subscriber_date_ranges WHERE subscriber_id = ? ORDER BY start_date, end_date").bind(id),
   ]);
@@ -112,6 +121,9 @@ export async function getManagedSubscription(db: D1Database, id: number): Promis
       thresholdPct: s.threshold_pct,
       maxPriceTwd: s.max_price_twd,
     },
+    unavailableDestinations: dests.results
+      .filter((d) => (d.destination_id === null ? !d.country_enabled : !d.city_enabled))
+      .map((d) => (d.destination_id === null ? `${d.country}（全部城市）` : d.city)),
   };
 }
 

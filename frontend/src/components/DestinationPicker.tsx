@@ -26,15 +26,16 @@ export default function DestinationPicker({ destinations, countries, cityIds, on
     <div className="destinations">
       {[...groups].map(([code, g]) => {
         const whole = countries.includes(code);
-        const picked = g.cities.filter((c) => cityIds.includes(c.id)).length;
+        const picked = g.cities.filter((c) => cityIds.includes(c.id)).map((c) => c.cityName);
         return (
           <div className="country" key={code}>
             <label className="check">
               <input type="checkbox" checked={whole} onChange={(e) => toggleCountry(code, g.cities, e.target.checked)} />
               {g.name}
-              <span className="hint">{whole ? "（全部城市）" : picked ? `（${picked} 個城市）` : ""}</span>
+              <span className="hint">{whole ? "（全部城市）" : picked.length ? `（${picked.join("、")}）` : ""}</span>
             </label>
-            {g.cities.length > 1 && (
+            {/* 只剩一座城市時，已個別選取的城市仍要可見可取消（與「整國」不同：日後新增的城市不含在內） */}
+            {(g.cities.length > 1 || picked.length > 0) && (
               <details>
                 <summary>只選特定城市</summary>
                 {g.cities.map((c) => (

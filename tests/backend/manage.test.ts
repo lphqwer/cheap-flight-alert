@@ -74,7 +74,7 @@ describe("GET /api/manage", () => {
     const token = await activeSubscriberToken();
     const res = await manage("GET", token);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ email: EMAIL, status: "active", conditions });
+    expect(await res.json()).toEqual({ email: EMAIL, status: "active", conditions, unavailableDestinations: [] });
   });
 
   it("隨時都行、無價格上限、最多轉機 1 次也原樣讀回", async () => {
@@ -116,7 +116,7 @@ describe("PUT /api/manage", () => {
     const res = await manage("PUT", token, next);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true });
-    expect(await (await manage("GET", token)).json()).toEqual({ email: EMAIL, status: "active", conditions: next });
+    expect(await (await manage("GET", token)).json()).toEqual({ email: EMAIL, status: "active", conditions: next, unavailableDestinations: [] });
 
     const sub = await subscriber(EMAIL);
     expect(sub).toMatchObject({ status: "active", threshold_pct: 35, max_price_twd: 9000, stops: "one_stop", min_days: 2, max_days: 3, updated_at: "2026-12-04T03:05:00Z" });
@@ -162,6 +162,18 @@ describe("PUT /api/manage", () => {
     expect((await manage("PUT", token, stored)).status).toBe(400);
     expect((await manage("PUT", token, { ...stored, cityIds: [], thresholdPct: 30 })).status).toBe(200);
     expect((await (await manage("GET", token)).json<any>()).conditions).toMatchObject({ countries: ["JP"], cityIds: [], thresholdPct: 30 });
+  });
+
+  it("GET 列出已選但已下架的目的地名稱：個別城市、以及已無啟用城市的整國（Review A-1）", async () => {
+    const token = await activeSubscriberToken(); // 日本全國＋首爾
+    expect((await (await manage("GET", token)).json<any>()).unavailableDestinations).toEqual([]);
+    await env.DB.prepare("UPDATE destinations SET enabled = 0 WHERE id = 7").run();
+    expect((await (await manage("GET", token)).json<any>()).unavailableDestinations).toEqual(["首爾"]);
+    const jpName = await env.DB.prepare("SELECT country_name_zh FROM destinations WHERE country_code = 'JP' LIMIT 1").first("country_name_zh");
+    await env.DB.prepare("UPDATE destinations SET enabled = 0 WHERE country_code = 'JP'").run();
+    const body = await (await manage("GET", token)).json<any>();
+    expect(body.unavailableDestinations).toEqual([`${jpName}（全部城市）`, "首爾"]);
+    expect(body.conditions).toEqual(conditions); // 已存條件仍原樣回傳
   });
 
   it("不是 active（被停用或已取消）時不能修改：409，資料不變", async () => {

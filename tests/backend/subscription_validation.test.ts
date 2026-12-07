@@ -95,11 +95,11 @@ describe("validateSubscription", () => {
 });
 
 describe("withoutUnavailableDestinations（管理頁載入已存條件，Review B-2）", () => {
-  it("已下架的城市與已無啟用城市的國家被移除，回傳移除數；移除後驗證可通過", () => {
+  it("已下架的城市與已無啟用城市的國家被移除；移除後驗證可通過", () => {
     const stored = { ...valid, countries: ["JP", "TH"], cityIds: [7, 99] }; // TH、99 已下架
     expect(fieldsOf(stored)).toEqual(["destinations"]);
     const r = withoutUnavailableDestinations(stored, ctx.destinations);
-    expect(r).toEqual({ countries: ["JP"], cityIds: [7], removed: 2 });
+    expect(r).toEqual({ countries: ["JP"], cityIds: [7] });
     expect(fieldsOf({ ...stored, countries: r.countries, cityIds: r.cityIds })).toEqual([]);
   });
 });

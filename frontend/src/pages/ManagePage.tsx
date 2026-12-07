@@ -8,6 +8,7 @@ interface Managed {
   email: string;
   status: "pending" | "active" | "disabled" | "unsubscribed";
   conditions: SubscriptionConditions;
+  unavailableDestinations: string[]; // 已選但已下架的目的地名稱
 }
 
 const STATUS_TEXT: Record<Exclude<Managed["status"], "active">, string> = {
@@ -39,9 +40,8 @@ export default function ManagePage() {
         setOptions(o);
         setClockOffset(Date.parse(o.now) - Date.now());
         setManaged(m);
-        const { removed, ...available } = withoutUnavailableDestinations(m.conditions, o.destinations);
-        setForm(formFromConditions({ ...m.conditions, ...available }));
-        if (removed) setMessage({ ok: true, text: `有 ${removed} 個目的地已停止提供，已從表單移除；按「儲存」後生效。` });
+        // 下架的目的地選擇器畫不出來，表單先移除，名稱另外列出（unavailableDestinations）
+        setForm(formFromConditions({ ...m.conditions, ...withoutUnavailableDestinations(m.conditions, o.destinations) }));
       })
       .catch((e: Error) => setLoadError(e.message));
     const timer = setInterval(() => setMinuteTick((n) => n + 1), 60_000);
@@ -53,15 +53,6 @@ export default function ManagePage() {
 
   const currentToday = () => taiwanDate(new Date(Date.now() + clockOffset));
   const header = <p>訂閱 email：{managed.email}</p>;
-  if (managed.status !== "active")
-    return (
-      <Shell>
-        {header}
-        <p className="notice">{STATUS_TEXT[managed.status]}</p>
-        {message && !message.ok && <p className="error" role="alert">{message.text}</p>}
-        {managed.status === "unsubscribed" && <p><a href="/">重新訂閱</a></p>}
-      </Shell>
-    );
 
   async function send(e: FormEvent, init: RequestInit, onOk: () => void) {
     e.preventDefault();
@@ -94,12 +85,15 @@ export default function ManagePage() {
       return;
     }
     setErrors([]);
-    return send(e, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(v.value) }, () => {});
+    return send(e, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(v.value) }, () =>
+      setManaged({ ...managed!, unavailableDestinations: [] }),
+    );
   }
 
   const unsubscribe = (e: FormEvent) => send(e, { method: "DELETE" }, () => setManaged({ ...managed, status: "unsubscribed" }));
 
-  if (confirming)
+  // pending（取消後重新申請、尚未確認）也可用舊信的取消連結取消；API 允許 active／pending → unsubscribed
+  if (confirming && (managed.status === "active" || managed.status === "pending"))
     return (
       <Shell>
         {header}
@@ -116,10 +110,24 @@ export default function ManagePage() {
       </Shell>
     );
 
+  if (managed.status !== "active")
+    return (
+      <Shell>
+        {header}
+        <p className="notice">{STATUS_TEXT[managed.status]}</p>
+        {message && !message.ok && <p className="error" role="alert">{message.text}</p>}
+        {managed.status === "unsubscribed" && <p><a href="/">重新訂閱</a></p>}
+      </Shell>
+    );
+
+  const unavailable = managed.unavailableDestinations;
   return (
     <Shell>
       {header}
       <form onSubmit={save} noValidate>
+        {unavailable.length > 0 && (
+          <p className="notice">目前條件中的「{unavailable.join("、")}」已停止提供，不會再查價；下方表單已將其移除，按「儲存」後生效。</p>
+        )}
         <ConditionsFields options={options} today={currentToday()} form={form} onChange={(patch) => setForm((f) => ({ ...f!, ...patch }))} errors={errors} />
         {message && <p className={message.ok ? "notice" : "error"} role="alert">{message.text}</p>}
         <button type="submit" disabled={sending}>
