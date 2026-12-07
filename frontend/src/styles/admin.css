@@ -50,3 +50,12 @@ button.primary {
 .admin-email {
   overflow-wrap: anywhere;
 }
+
+.trend {
+  margin: 0;
+}
+
+.trend svg {
+  width: 100%;
+  height: auto;
+}

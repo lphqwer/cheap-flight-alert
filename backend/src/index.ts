@@ -39,6 +39,9 @@ const routes: Record<string, Handler> = {
   "POST /api/admin/subscribers/{id}/disable": admin.postDisableSubscriber,
   "GET /api/admin/destinations": admin.getDestinations,
   "PUT /api/admin/destinations": admin.putDestinations,
+  "GET /api/admin/runs": admin.getRuns,
+  "GET /api/admin/notifications": admin.getNotifications,
+  "GET /api/admin/price-trends": admin.getPriceTrends,
 };
 
 export async function handleRequest(request: Request, env: Env, deps: Deps): Promise<Response> {

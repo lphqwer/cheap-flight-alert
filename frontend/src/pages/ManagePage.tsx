@@ -104,7 +104,7 @@ export default function ManagePage() {
             {sending ? "處理中…" : "確定取消訂閱"}
           </button>
           <button type="button" className="link" onClick={() => setConfirming(false)}>
-            不取消，查看或修改訂閱條件
+            {managed.status === "pending" ? "返回訂閱狀態" : "不取消，查看或修改訂閱條件"}
           </button>
         </form>
       </Shell>
