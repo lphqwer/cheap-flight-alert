@@ -110,8 +110,8 @@ def compose_round_trips(
     horizon = [(today, add_months(today, HORIZON_MONTHS))]
     trips = []
     for tt, day_counts in sorted(needed.items()):
-        out = calendars.get(Leg(tt.origin, tt.city, tt.stops), {})
-        ret = calendars.get(Leg(tt.city, tt.return_origin, tt.stops), {})
+        out = calendars.get(Leg(tt.origin, tt.city, tt.stops, "outbound"), {})
+        ret = calendars.get(Leg(tt.city, tt.return_origin, tt.stops, "return"), {})
         for depart, out_price in sorted(out.items()):
             for days in sorted(day_counts):
                 back = depart + timedelta(days=days - 1)

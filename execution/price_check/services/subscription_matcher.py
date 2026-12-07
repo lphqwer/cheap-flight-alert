@@ -39,11 +39,12 @@ class ConfirmedOffer:
     airlines: tuple[str, ...]  # IATA 代碼，例如 ("IT",)
     stops: int  # 實際轉機次數（去回取較多者）；0＝直飛
     ticket_type: Literal["round_trip", "two_one_way"]
-    google_url: str
+    google_url: str  # 來回票的行程連結；兩張單程時為去程
     confirmed_at: datetime  # 含時區
     kiwi_price: int | None = None
     kiwi_url: str | None = None
     self_transfer: bool = False
+    google_return_url: str | None = None  # 兩張單程時的回程連結
 
     @property
     def discount_pct(self) -> Fraction:

@@ -1,14 +1,200 @@
+import json
+import os
+import re
+import sqlite3
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
 import pytest
 
-from execution.price_check.run_price_check import main, parse_args
+from execution.price_check.integrations.google_flights_client import Quote
+from execution.price_check.repositories.local_d1_repository import LocalD1Repository, miniflare_file_name, wrangler_database_id
+from execution.price_check.run_price_check import main, parse_args, run_dry
+
+MIGRATIONS = Path(__file__).parents[2] / "migrations"
+NOW = datetime(2026, 12, 7, 1, 17, tzinfo=timezone.utc)  # 台灣 2026-12-07 09:17（morning）
+CONFIRMED = datetime(2026, 12, 7, 1, 30, tzinfo=timezone.utc)
+SITE = "http://localhost:8787"
+DIPS = {date(2027, 1, 10): 2000, date(2027, 1, 15): 2000, date(2027, 1, 20): 2000}  # 去程特價日 → 組合 7000（一般 10000，便宜 30%）
+
+
+class FakeClient:
+    """以注入的價格表與即時確認結果取代 fli；記錄實際查詢。"""
+
+    def __init__(self, quotes, base=5000):
+        self.quotes, self.base, self.queries = quotes, base, []
+
+    def scan(self, departure, arrival, stops, start, end):
+        self.queries.append(("scan", departure, arrival, stops, start, end))
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        dips = DIPS if departure == "TPE,TSA" else {}
+        return {d: dips.get(d, self.base) for d in days}
+
+    def quote(self, origin, dest, return_to, depart, back, stops):
+        self.queries.append(("quote", origin, dest, return_to, depart, back, stops))
+        return self.quotes.get(depart)
+
+
+@pytest.fixture
+def db(tmp_path):
+    with sqlite3.connect(tmp_path / "d1.sqlite") as conn:
+        for f in sorted(MIGRATIONS.glob("*.sql")):
+            conn.executescript(f.read_text(encoding="utf-8"))
+    repo = LocalD1Repository(tmp_path / "d1.sqlite")
+    tokyo = repo.query("SELECT id FROM destinations WHERE city_code = 'TYO'")[0]["id"]
+    ts = "2026-12-01T00:00:00Z"
+    for sid, email, status in [(1, "friend@example.com", "active"), (2, "pending@example.com", "pending")]:
+        repo.query("INSERT INTO subscribers (id, email, status, threshold_pct, stops, min_days, max_days, any_time, created_at, updated_at)"
+                   " VALUES (?, ?, ?, 20, 'nonstop', 3, 3, 0, ?, ?)", [sid, email, status, ts, ts])
+        repo.query("INSERT INTO subscriber_origins (subscriber_id, origin_id) VALUES (?, 'taipei')", [sid])
+        repo.query("INSERT INTO subscriber_date_ranges (subscriber_id, start_date, end_date) VALUES (?, '2027-01-01', '2027-01-31')", [sid])
+    repo.query("INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) VALUES (1, 'JP', ?)", [tokyo])
+    repo.query("INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) VALUES (2, 'KR', NULL)")
+    return repo
+
+
+QUOTES = {
+    date(2027, 1, 10): Quote(7500, ("IT",), 0, "round_trip", "https://www.google.com/travel/flights/booking?tfs=ok"),
+    date(2027, 1, 15): None,  # 即時確認查不到
+    date(2027, 1, 20): Quote(9000, ("BR",), 0, "round_trip", "https://www.google.com/travel/flights/booking?tfs=late"),  # 只便宜 10%
+}
+
+
+def test_dry_run_scans_only_subscribed_legs_and_writes_confirmed_offers_to_outbox(db, tmp_path):
+    client = FakeClient(QUOTES)
+    files = run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    scans = [q[1:4] for q in client.queries if q[0] == "scan"]
+    assert sorted(scans) == [("NRT,HND", "TPE,TSA", "nonstop"), ("TPE,TSA", "NRT,HND", "nonstop")]  # pending 的韓國不查
+    assert {(q[4], q[5]) for q in client.queries if q[0] == "scan"} == {(date(2026, 12, 7), date(2027, 12, 7))}
+    assert sorted(q[4] for q in client.queries if q[0] == "quote") == sorted(DIPS)
+
+    assert len(files) == 1
+    text = files[0].read_text(encoding="utf-8")
+    assert "To: friend@example.com" in text and "List-Unsubscribe: <" in text
+    assert "2027-01-10" in text and "NT$7,500" in text and "https://www.google.com/travel/flights/booking?tfs=ok" in text
+    assert "確認時間：2026-12-07 09:30（台灣時間）" in text
+    assert "2027-01-15" not in text and "2027-01-20" not in text and "tfs=late" not in text
+
+    assert "台北（TPE,TSA） → 東京 → 台北（TPE,TSA）" in text and "東京 NT$7,500 起" in text  # 鍵用 city_code，信中顯示中文名
+    # 試跑不產生真 token：連結只有無效的預覽佔位值，manage_tokens 不寫入
+    assert text.count(f"{SITE}/manage?token=dry-run-preview") == 3  # 管理、取消、List-Unsubscribe
+    assert re.findall(r"token=([^&\s>]+)", text) == ["dry-run-preview"] * 3
+    assert db.query("SELECT * FROM manage_tokens") == []
+
+    latest = db.query("SELECT direction, origin_id, stops, source, prices_json, scanned_at FROM leg_calendars_latest ORDER BY direction")
+    assert [(r["direction"], r["origin_id"], r["stops"], r["source"], r["scanned_at"]) for r in latest] == [
+        ("outbound", "taipei", "nonstop", "google", "2026-12-07T01:17:00Z"), ("return", "taipei", "nonstop", "google", "2026-12-07T01:17:00Z")]
+    prices = json.loads(latest[0]["prices_json"])
+    assert len(prices) == 366 and prices["2027-01-10"] == 2000 and prices["2026-12-07"] == 5000
+    assert db.query("SELECT scan_date, prices_json FROM leg_calendars_daily WHERE direction = 'outbound'") == [
+        {"scan_date": "2026-12-07", "prices_json": latest[0]["prices_json"]}]
+
+
+def test_second_round_same_day_updates_latest_but_keeps_first_daily(db, tmp_path):
+    run_dry(db, FakeClient(QUOTES), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    evening = NOW + timedelta(hours=10)  # 台灣 19:17，同一天
+    run_dry(db, FakeClient({}, base=6000), "evening", evening, tmp_path / "outbox", SITE, clock=lambda: evening, log=lambda _: None)
+
+    latest = db.query("SELECT prices_json, scanned_at FROM leg_calendars_latest WHERE direction = 'return'")[0]
+    assert json.loads(latest["prices_json"])["2027-01-01"] == 6000 and latest["scanned_at"] == "2026-12-07T11:17:00Z"
+    daily = db.query("SELECT prices_json FROM leg_calendars_daily WHERE direction = 'return'")
+    assert len(daily) == 1 and json.loads(daily[0]["prices_json"])["2027-01-01"] == 5000
+
+
+def test_newly_subscribed_country_yields_candidates_on_the_next_run(db, tmp_path):
+    run_dry(db, FakeClient(QUOTES), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    db.query("UPDATE subscribers SET status = 'active' WHERE id = 2")  # 從未查過的韓國（勾整個國家）
+    client = FakeClient(QUOTES)
+    run_dry(db, client, "evening", NOW + timedelta(hours=10), tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    scanned = {q[2] for q in client.queries if q[0] == "scan" and q[1] == "TPE,TSA"}
+    assert scanned == {"NRT,HND", "ICN,GMP", "PUS", "CJU"}
+    assert {q[2] for q in client.queries if q[0] == "quote"} >= {"ICN,GMP", "PUS", "CJU"}  # 不需歷史即產生候選
+
+
+def test_quote_error_drops_only_that_candidate(db, tmp_path):
+    class Flaky(FakeClient):
+        def quote(self, origin, dest, return_to, depart, back, stops):
+            if depart == date(2027, 1, 10):
+                raise RuntimeError("blocked")
+            return super().quote(origin, dest, return_to, depart, back, stops)
+
+    ok = {**QUOTES, date(2027, 1, 15): Quote(7600, ("IT",), 0, "round_trip", "https://g/15")}
+    logs = []
+    files = run_dry(db, Flaky(ok), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=logs.append)
+    text = files[0].read_text(encoding="utf-8")
+    assert "2027-01-15" in text and "2027-01-10" not in text
+    assert any("即時確認失敗" in line and "2027-01-10" in line for line in logs)
+
+
+def test_cities_with_the_same_chinese_name_stay_separate(db, tmp_path):
+    for code in ("PDX", "PWM"):
+        db.query("INSERT INTO destinations (country_code, country_name_zh, country_sort, city_code, city_name_zh, airport_codes,"
+                 " sort_order) VALUES ('US', '美國', 99, ?, '波特蘭', ?, 1)", [code, code])
+    pdx = db.query("SELECT id FROM destinations WHERE city_code = 'PDX'")[0]["id"]
+    db.query("DELETE FROM subscriber_destinations WHERE subscriber_id = 1")
+    db.query("INSERT INTO subscriber_destinations (subscriber_id, country_code, destination_id) VALUES (1, 'US', ?)", [pdx])
+    client = FakeClient({})
+    run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    assert sorted(q[1:3] for q in client.queries if q[0] == "scan") == [("PDX", "TPE,TSA"), ("TPE,TSA", "PDX")]
+    assert {r["destination_id"] for r in db.query("SELECT destination_id FROM leg_calendars_latest")} == {pdx}
+
+
+def test_city_code_equal_to_an_origin_airport_code_keeps_leg_direction(db, tmp_path):
+    # 回歸（Review r2）：目的地 city_code KHH 與出發機場群 KHH 相同時，回程 KHH→TPE,TSA 不可被當成去程
+    db.query("INSERT INTO destinations (country_code, country_name_zh, country_sort, city_code, city_name_zh, airport_codes,"
+             " sort_order) VALUES ('TW', '台灣', 99, 'KHH', '高雄', 'KHH', 1)")
+    khh = db.query("SELECT id FROM destinations WHERE city_code = 'KHH'")[0]["id"]
+    db.query("UPDATE subscriber_destinations SET country_code = 'TW', destination_id = ? WHERE subscriber_id = 1", [khh])
+    client = FakeClient({})
+    run_dry(db, client, "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+
+    assert sorted(q[1:3] for q in client.queries if q[0] == "scan") == [("KHH", "TPE,TSA"), ("TPE,TSA", "KHH")]
+    assert db.query("SELECT direction, origin_id, destination_id FROM leg_calendars_latest ORDER BY direction") == [
+        {"direction": "outbound", "origin_id": "taipei", "destination_id": khh},
+        {"direction": "return", "origin_id": "taipei", "destination_id": khh}]
+
+
+def test_no_offers_writes_no_mail_and_no_token(db, tmp_path):
+    files = run_dry(db, FakeClient({}), "morning", NOW, tmp_path / "outbox", SITE, clock=lambda: CONFIRMED, log=lambda _: None)
+    assert files == [] and db.query("SELECT * FROM manage_tokens") == []
+
+
+def test_local_d1_uses_the_file_wrangler_derives_from_database_id(tmp_path):
+    # 實測：wrangler 對 database_id 146e13d7-… 建立的本機檔名就是 109edebb…
+    assert miniflare_file_name("146e13d7-9cea-413a-b0d5-79968372244d") == \
+        "109edebb79f19ce408daa5f5a74945e72aae15ad806024c2f61d9001c5acfae4.sqlite"
+    assert wrangler_database_id() == "146e13d7-9cea-413a-b0d5-79968372244d"  # backend/wrangler.toml
+    d1 = tmp_path / "databases/v3/d1/miniflare-D1DatabaseObject"
+    d1.mkdir(parents=True)
+    current, stale = miniflare_file_name("current-id"), miniflare_file_name("stale-id")
+    for name, mtime in [(current, 100), (stale, 200)]:  # 舊庫較新也不會被選中
+        (d1 / name).touch()
+        os.utime(d1 / name, (mtime, mtime))
+    assert LocalD1Repository.from_data_root(tmp_path, "current-id").path == d1 / current
+    with pytest.raises(RuntimeError):
+        LocalD1Repository.from_data_root(tmp_path, "missing-id")
+    assert sorted(p.name for p in d1.iterdir()) == sorted([current, stale])  # 找不到時不建立新檔
 
 
 def test_parses_slot_and_dry_run():
     args = parse_args(["--slot", "evening", "--dry-run"])
     assert (args.slot, args.dry_run) == ("evening", True)
-    assert main(["--slot", "morning"]) == 0
 
 
 def test_rejects_unknown_slot():
     with pytest.raises(SystemExit):
         parse_args(["--slot", "noon"])
+
+
+def test_real_run_is_not_available_yet(capsys):
+    assert main(["--slot", "morning"]) == 2  # 寄信與寫正式 D1 屬 Ticket 06
+    assert "Ticket 06" in capsys.readouterr().err
+
+
+def test_dry_run_requires_project_data_root(monkeypatch, capsys):
+    monkeypatch.delenv("PROJECT_DATA_ROOT", raising=False)
+    assert main(["--slot", "morning", "--dry-run"]) == 2
+    assert "PROJECT_DATA_ROOT" in capsys.readouterr().err

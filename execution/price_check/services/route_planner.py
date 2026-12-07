@@ -5,13 +5,15 @@
 - ``destinations``：``Destination`` 列表（後台目的地清單，含啟用狀態）。
 
 輸出
-- ``plan_legs`` → 排序、去重後的 ``Leg`` 列表。去程為「出發機場群→城市」，回程為「城市→出發機場群」，
+- ``plan_legs`` → 排序、去重後的 ``Leg`` 列表。去程（``direction="outbound"``）為「出發機場群→城市」，
+  回程（``"return"``）為「城市→出發機場群」；``Leg.origin``／``Leg.city`` 依方向取出，
   依轉機類別分開。訂閱者勾兩個以上出發地時，A 出 B 回所需的去程與回程航段都會在其中。
 - ``expand_cities`` → 訂閱者實際關注的城市：勾國家＝該國全部啟用城市，加上個別勾選且啟用的城市。
 
 字串約定（全部查價模組共用）
 - 出發機場群：``origins`` 的機場代碼字串，例如 ``"TPE,TSA"``、``"RMQ"``、``"KHH"``。
-- 城市：``Destination.city``，同時用於行程鍵的「目的地城市」與信件顯示。
+- 城市：``Destination.city``，必須唯一（``run_price_check`` 放 ``destinations.city_code``），用於行程鍵的「目的地城市」；
+  信件顯示名稱另由 ``digest_composer`` 的 ``city_names`` 對應。
 - 轉機類別：``"nonstop"``（直飛）或 ``"one_stop"``（最多 1 次轉機，含直飛）。
 """
 
@@ -53,6 +55,15 @@ class Leg:
     departure: str
     arrival: str
     stops: Stops
+    direction: Literal["outbound", "return"]  # 城市代碼可能和出發機場群相同（如 KHH），方向不能從字串反推
+
+    @property
+    def origin(self) -> str:
+        return self.departure if self.direction == "outbound" else self.arrival
+
+    @property
+    def city(self) -> str:
+        return self.arrival if self.direction == "outbound" else self.departure
 
 
 def expand_cities(sub: Subscription, destinations: Iterable[Destination]) -> set[str]:
@@ -67,6 +78,6 @@ def plan_legs(subscriptions: Iterable[Subscription], destinations: Iterable[Dest
             continue
         for city in expand_cities(sub, destinations):
             for origin in sub.origins:
-                legs.add(Leg(origin, city, sub.stops))
-                legs.add(Leg(city, origin, sub.stops))
+                legs.add(Leg(origin, city, sub.stops, "outbound"))
+                legs.add(Leg(city, origin, sub.stops, "return"))
     return sorted(legs)
