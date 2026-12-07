@@ -460,6 +460,33 @@ def test_dry_run_requires_project_data_root(monkeypatch, capsys):
     assert "PROJECT_DATA_ROOT" in capsys.readouterr().err
 
 
+# --- Ticket 10 Review r3 ---
+
+def test_heavy_load_failure_on_a_fresh_baseline_still_rescans_the_far_range_next_morning(db, tmp_path):
+    # B-6：前一天才建立基線，輪到遠期那天 25% 沒載入 → 隔天 morning 一定補查（不等逾期）
+    k = next(n for n in range(1, 8) if far_scan_due(TPE_TYO, _today(n)))
+    _dry(db, tmp_path, FakeClient({}), _day(k - 1))
+    client = PartialClient(4)
+    _dry(db, tmp_path, client, _day(k))
+    assert ("TPE,TSA", add_months(_today(k), 12)) in _scan_ends(client)
+    client = FakeClient({})
+    _dry(db, tmp_path, client, _day(k + 1))
+    assert ("TPE,TSA", add_months(_today(k + 1), 12)) in _scan_ends(client)
+
+
+def test_long_unsubscribed_seasonal_leg_emptied_by_an_evening_near_scan_is_rescanned_next_morning(db, tmp_path):
+    # A-5：表內只剩過期價格、遠期基線很舊；evening 近期乾淨回空 → 不能當成剛確認無航班而跳過 7 天
+    _dry(db, tmp_path, FakeClient({}), _day(-400))
+    summer = {date(2027, 7, 1) + timedelta(days=i): 6000 for i in range(30)}
+    tables = {("TPE,TSA", "NRT,HND"): summer, ("NRT,HND", "TPE,TSA"): summer}
+    _dry(db, tmp_path, ScriptedClient(tables), _day(0, "evening"), "evening")
+    assert _latest(db)[0] == {}
+    client = ScriptedClient(tables)
+    _dry(db, tmp_path, client, _day(1))
+    assert _scan_ends(client) == {("TPE,TSA", date(2027, 12, 8)), ("NRT,HND", date(2027, 12, 8))}
+    assert _latest(db)[0] == summer
+
+
 # --- Ticket 10 Review r2 ---
 
 class PartialClient(FakeClient):

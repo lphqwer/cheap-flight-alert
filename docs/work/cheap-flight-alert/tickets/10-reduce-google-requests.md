@@ -20,9 +20,11 @@
 - 以拋棄式本機 D1 與注入的假 client 連續模擬多天 morning／evening 驗證上述行為。
 - 不得退化：候選上限（每輪 15、每城市 5）、Kiwi 接手確認、`confirm_unavailable`、寄信前先寫紀錄、試跑不寄信不寫正式 D1、`runs.source`、一般價格少於 7 個日期不判斷。
 - （Review r1）新增 `migrations/0007`：`leg_calendars_latest.airports`、`far_scanned_at`，舊資料 NULL＝尚未建立。Ticket 10 之前寫入的空表與只有 3 個月的表、機場清單已變更的表，第一次遇到時不分時段掃整年且不沿用舊價格；`leg_calendars_daily` 保留。
-- （Review r1、r2）掃描有日期沒載入時，範圍內沒拿到價格的舊日期保留（遠期 7 個日期少 1 個沒載入時，候選不消失）。整年掃描沒載入 ≤10%（`MAX_UNLOADED_RATIO`）算完成本週期；>10% 不更新 `far_scanned_at`，下一個 morning 補查。遠期嚴格超過 7 天未完整更新時下一個 morning 補查。
+- （Review r1、r2）掃描有日期沒載入時，範圍內沒拿到價格的舊日期保留（遠期 7 個日期少 1 個沒載入時，候選不消失）。整年掃描沒載入 ≤10%（`MAX_UNLOADED_RATIO`）算完成本週期；>10% 時 `far_scanned_at` 設為 NULL（r3），下一個 morning 補查。遠期嚴格超過 7 天未完整更新時下一個 morning 補查。
 - （Review r2）同一航段的整年掃描一天最多一次：evening（首次建立、機場變更除外）與今天已寫入過的 morning 重試輪只掃近期；首次建立明顯被限流時近期價格照常寫入、遠期等下一個 morning。連續多天注入低於與高於 10% 的部分載入失敗驗證。試跑輸出的原因字串與實際觸發條件一致（穩定狀態為「整年（輪到遠期）」）。
 - （Review r1）Google 與 Kiwi 掃描都失敗的輪次，`stats_json` 仍含已累加的掃描計數。
+- （Review r3）整年掃描 >10% 未載入時 `far_scanned_at` 設為 NULL（待補查），下一個 morning 一定補查，不論舊基線多新。無航班的到期日以 `far_scanned_at`（最近一次完整整年掃描）計，不以任何一次寫入的 `scanned_at` 計；到期後的 evening 掃近期。
+- （Review r3）排程判斷整理為明確的狀態表（未建立／待補查／無航班／逾期／新鮮，見 `docs/planning/architecture.md`「航段掃描狀態表」與 `services/scan_planner.py`），以「狀態 × 時段（morning、morning 重試、evening、Kiwi 備援輪）× 本輪結果（完整、≤10% 未載入、>10% 未載入、乾淨回空）」表格測試驗證：Google 正常時遠期不超過 8 天沒有完整掃描、本輪整年沒完成時下一個 morning 補查、同一航段一天最多一次整年掃描（寫表前就整輪失敗的重試除外）。
 - 部署順序：先對正式 D1 套用 0007，再讓查價程式的新版生效。
 
 ## 必要寫入範圍

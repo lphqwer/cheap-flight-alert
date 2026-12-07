@@ -1,11 +1,15 @@
 import subprocess
 import sys
+from collections import Counter
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from execution.price_check.services.itinerary_composer import add_months
 from execution.price_check.services.route_planner import Leg
-from execution.price_check.services.scan_planner import StoredCalendar, far_scan_due, merge_calendar, scan_end
+from execution.price_check.services.scan_planner import StoredCalendar, apply_scan, far_scan_due, merge_calendar, scan_end
 
 TODAY = date(2026, 12, 7)
 NEAR, FULL = date(2027, 3, 7), date(2027, 12, 7)
@@ -57,7 +61,7 @@ def test_tables_without_a_ticket_10_baseline_are_rescanned_for_the_whole_year():
     assert scan_end(LEG, _stored({}), "TPE,TSA>NRT", "evening", TODAY)[0] == FULL
     # 只被 Kiwi 寫過、或整年掃描明顯被限流：遠期基線尚未建立 → 只在 morning 補查（evening 只掃近期）
     kiwi_only = _stored({TODAY: 1}, "kiwi", scanned=T0 - timedelta(days=1), far=None)
-    assert scan_end(LEG, kiwi_only, AIRPORTS, "morning", TODAY) == (FULL, "整年（遠期基線尚未建立）")
+    assert scan_end(LEG, kiwi_only, AIRPORTS, "morning", TODAY) == (FULL, "整年（待補查）")
     assert scan_end(LEG, kiwi_only, AIRPORTS, "evening", TODAY) == (NEAR, "近期")
 
 
@@ -104,12 +108,112 @@ def test_empty_google_calendar_is_skipped_for_seven_taiwan_days_then_rescanned_f
     for n in range(7):
         assert scan_end(LEG, empty, AIRPORTS, "morning", TODAY + timedelta(days=n)) == (None, "跳過（無航班，2026-12-14 morning 重試）")
     day7 = TODAY + timedelta(days=7)
-    assert scan_end(LEG, empty, AIRPORTS, "evening", day7)[0] is None  # 重試整年只在 morning
+    assert scan_end(LEG, empty, AIRPORTS, "evening", day7)[0] == date(2027, 3, 14)  # 到期後 evening 掃近期，整年等 morning
     assert scan_end(LEG, empty, AIRPORTS, "morning", day7) == (date(2027, 12, 14), "整年（無航班重試）")
 
 
 def test_kiwi_written_empty_calendars_are_never_treated_as_no_flights():
     assert scan_end(LEG, _stored({}, "kiwi"), AIRPORTS, "evening", TODAY) == (NEAR, "近期")
+
+
+# --- 狀態機（Review r3）：狀態 × 時段 × 本輪掃描結果，之後 Google 正常 12 天 ---
+
+DUE = _due_day(LEG) + timedelta(days=14)  # LEG 輪到遠期的一天
+
+
+def _at(day, slot):
+    """台灣 09:17（morning、Kiwi 備援輪）、09:47（morning 重試）、19:17（evening）。"""
+    hour, minute = {"morning": (1, 17), "kiwi": (1, 17), "retry": (1, 47), "evening": (11, 17)}[slot]
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=timezone.utc)
+
+
+def _drop_every(n):
+    def scan(start, end):
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        lost = set(days[::n])
+        return {d: 5000 for d in days if d not in lost}, len(lost)
+    return scan
+
+
+RESULTS = {  # 本輪掃描結果：(價格, 沒載入的日期數)
+    "完整": lambda start, end: ({start + timedelta(days=i): 5000 for i in range((end - start).days + 1)}, 0),
+    "≤10%未載入": _drop_every(20),
+    ">10%未載入": _drop_every(4),
+    "乾淨回空": lambda start, end: ({}, 0),
+}
+
+
+def _states(today):
+    prev_evening = _at(today - timedelta(days=1), "evening")
+
+    def far(n):
+        return _at(today - timedelta(days=n), "morning")
+    some = {today + timedelta(days=200): 6000}
+    return {
+        "未建立": None,
+        "舊版（airports NULL）": StoredCalendar(some, "google", prev_evening, None, None),
+        "機場已變更": StoredCalendar(some, "google", prev_evening, "TPE,TSA>OLD", far(3)),
+        "待補查": StoredCalendar(some, "google", prev_evening, AIRPORTS, None),
+        "新鮮": StoredCalendar(some, "google", prev_evening, AIRPORTS, far(3)),
+        "新鮮（上週輪值）": StoredCalendar(some, "google", prev_evening, AIRPORTS, far(7)),
+        "逾期（只剩過期價格）": StoredCalendar({today - timedelta(days=30): 5000}, "google", far(400), AIRPORTS, far(400)),
+        "無航班（未到期）": StoredCalendar({}, "google", prev_evening, AIRPORTS, far(3)),
+        "無航班（今天到期）": StoredCalendar({}, "google", prev_evening, AIRPORTS, far(7)),
+        "Kiwi 寫入的空表": StoredCalendar({}, "kiwi", prev_evening, AIRPORTS, far(3)),
+    }
+
+
+def _round(stored, slot, result, today):
+    """跑一輪（同 run_price_check：機場不一致的舊表不沿用），回傳 (寫入後, 是否整年掃描)。"""
+    now = _at(today, slot)
+    valid = stored if stored and stored.airports == AIRPORTS else None
+    if slot == "kiwi":  # Kiwi 備援輪：不看 Google 計畫，3 個月
+        end = add_months(today, 3)
+        return apply_scan(valid, RESULTS[result](today, end)[0], end, 0, "kiwi", AIRPORTS, now, today), False
+    end, _ = scan_end(LEG, stored, AIRPORTS, "morning" if slot == "retry" else slot, today)
+    if end is None:
+        return stored, False
+    prices, failed = RESULTS[result](today, end)
+    return apply_scan(valid, prices, end, failed, "google", AIRPORTS, now, today), end == add_months(today, 12)
+
+
+@pytest.mark.parametrize("result", list(RESULTS))
+@pytest.mark.parametrize("slot", ["morning", "retry", "evening", "kiwi"])
+@pytest.mark.parametrize("name", list(_states(TODAY)))
+@pytest.mark.parametrize("today", [DUE, DUE + timedelta(days=3)], ids=["輪到遠期", "非輪值日"])
+def test_state_machine_keeps_the_far_range_fresh_and_scans_a_year_at_most_once_a_day(today, name, slot, result):
+    stored = _states(today)[name]
+    if slot == "retry" and stored is not None:
+        stored = replace(stored, scanned_at=_at(today, "morning"))  # 第 1 次嘗試已寫入價格表
+    far0 = stored.far_scanned_at if stored and stored.airports == AIRPORTS else None
+    full_days, complete_days = Counter(), []
+
+    def run(stored, slot, result, day):
+        new, full = _round(stored, slot, result, day)
+        if full:
+            full_days[day] += 1
+            if new.far_scanned_at == _at(day, slot):
+                complete_days.append(day)
+        return new
+
+    stored = run(stored, slot, result, today)
+    unfinished = bool(full_days) and not complete_days  # 本輪掃了整年但明顯被限流（>10% 或空表有日期沒載入）
+    rest ={"morning": ["retry", "evening"], "kiwi": ["retry", "evening"], "retry": ["evening"], "evening": []}[slot]
+    for day, s in [(today, s) for s in rest] + [(today + timedelta(days=n), s) for n in range(1, 13)
+                                               for s in ("morning", "retry", "evening")]:
+        stored = run(stored, s, "完整", day)
+
+    assert max(full_days.values()) == 1, full_days  # 同一航段一天最多一次整年
+    # 遠期距上次完整整年掃描不超過 8 天；本輪整年沒完成時，下一個 morning 一定補查（B-6，不論舊基線多新）
+    deadline = today + timedelta(days=1)
+    if far0 and not unfinished:
+        deadline = max(_taiwan(far0) + timedelta(days=8), deadline)
+    assert complete_days and complete_days[0] <= deadline, (complete_days, deadline)
+    assert all((b - a).days <= 8 for a, b in zip(complete_days, complete_days[1:])), complete_days
+
+
+def _taiwan(t):
+    return (t + timedelta(hours=8)).date()
 
 
 def test_merge_replaces_the_scanned_range_keeps_the_rest_and_drops_past_dates():
