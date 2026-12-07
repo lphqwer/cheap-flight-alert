@@ -3,6 +3,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from execution.price_check.services.itinerary_composer import add_months
 from execution.price_check.services.route_planner import Leg
 from execution.price_check.services.scan_planner import StoredCalendar, far_scan_due, merge_calendar, scan_end
 
@@ -54,28 +55,46 @@ def test_tables_without_a_ticket_10_baseline_are_rescanned_for_the_whole_year():
         assert scan_end(LEG, legacy, AIRPORTS, "evening", TODAY) == (FULL, "整年（Ticket 10 之前的價格表或機場清單已變更）")
     # B-3：後台改了機場清單
     assert scan_end(LEG, _stored({}), "TPE,TSA>NRT", "evening", TODAY)[0] == FULL
-    # 只被 Kiwi 寫過、或整年掃描有日期沒載入：遠期基線尚未建立
-    assert scan_end(LEG, _stored({TODAY: 1}, "kiwi", far=None), AIRPORTS, "evening", TODAY) == (FULL, "整年（遠期基線尚未建立）")
+    # 只被 Kiwi 寫過、或整年掃描明顯被限流：遠期基線尚未建立 → 只在 morning 補查（evening 只掃近期）
+    kiwi_only = _stored({TODAY: 1}, "kiwi", scanned=T0 - timedelta(days=1), far=None)
+    assert scan_end(LEG, kiwi_only, AIRPORTS, "morning", TODAY) == (FULL, "整年（遠期基線尚未建立）")
+    assert scan_end(LEG, kiwi_only, AIRPORTS, "evening", TODAY) == (NEAR, "近期")
+
+
+def _cycle(far_day, today, slot="morning"):
+    """far_day 完整掃過整年、昨天寫入過的航段在 today 的排程。"""
+    stored = _stored({today + timedelta(days=200): 6000}, scanned=datetime.combine(today - timedelta(days=1), T0.timetz()),
+                     far=datetime.combine(far_day, T0.timetz()))
+    return scan_end(LEG, stored, AIRPORTS, slot, today)
 
 
 def test_known_leg_scans_near_range_and_the_far_range_only_on_its_morning():
-    due = _due_day(LEG)
-    stored = _stored({due: 5000, due + timedelta(days=200): 6000})
-    assert scan_end(LEG, stored, AIRPORTS, "morning", due)[0] == date(due.year + 1, due.month, due.day)
-    assert scan_end(LEG, stored, AIRPORTS, "evening", due)[1] == "近期"
-    assert scan_end(LEG, stored, AIRPORTS, "morning", due + timedelta(days=1))[1] == "近期"
+    # A-3：穩定狀態（上週同一天輪到遠期）回傳「輪到遠期」，不是逾期補查
+    due = _due_day(LEG) + timedelta(days=7)
+    assert _cycle(due - timedelta(days=7), due) == (date(due.year + 1, due.month, due.day), "整年（輪到遠期）")
+    assert _cycle(due - timedelta(days=7), due, "evening") == (add_months(due, 3), "近期")
+    assert _cycle(due - timedelta(days=6), due + timedelta(days=1))[1] == "近期"
 
 
-def test_far_range_not_fully_refreshed_for_seven_days_is_caught_up_in_either_slot():
-    # B-2 補查、A-2：輪到遠期那天失敗或不完整、很久沒人訂閱（表內日期都已過期）
-    stored = _stored({TODAY + timedelta(days=200): 6000})
-    assert scan_end(LEG, stored, AIRPORTS, "evening", TODAY + timedelta(days=6))[1] == "近期"
-    assert scan_end(LEG, stored, AIRPORTS, "evening", TODAY + timedelta(days=7)) == (date(2027, 12, 14), "整年（遠期超過 7 天未完整更新）")
+def test_far_range_not_refreshed_for_more_than_seven_days_is_caught_up_only_in_the_morning():
+    # B-2 補查、A-2、A-3（嚴格超過 7 天）、B-5（只在 morning）
+    built = _due_day(LEG) + timedelta(days=1)  # 輪值日的隔天建立；之後的輪值日是 built+6、built+13
+    assert _cycle(built, built + timedelta(days=7)) == (add_months(built + timedelta(days=7), 3), "近期")  # 剛好 7 天不算逾期
+    late = built + timedelta(days=8)
+    assert _cycle(built, late) == (add_months(late, 12), "整年（遠期超過 7 天未完整更新）")
+    assert _cycle(built, late, "evening")[1] == "近期"
     year_ago = datetime(2025, 11, 1, tzinfo=timezone.utc)
     expired = _stored({date(2026, 1, 1): 5000}, scanned=year_ago, far=year_ago)
-    assert scan_end(LEG, expired, AIRPORTS, "evening", TODAY)[0] == FULL
-    seasonal = _stored({}, scanned=year_ago, far=year_ago)  # 過期後變空表的季節航線：不會被當成無航班跳過
-    assert scan_end(LEG, seasonal, AIRPORTS, "evening", TODAY) == (FULL, "整年（無航班重試）")
+    assert scan_end(LEG, expired, AIRPORTS, "morning", TODAY)[0] == FULL
+    assert scan_end(LEG, expired, AIRPORTS, "evening", TODAY)[0] == NEAR
+    seasonal = _stored({}, scanned=year_ago, far=year_ago)  # 過期後變空表的季節航線：不會被當成無航班跳過 7 天
+    assert scan_end(LEG, seasonal, AIRPORTS, "morning", TODAY) == (FULL, "整年（無航班重試）")
+
+
+def test_morning_retry_round_never_repeats_a_full_year_scan_on_the_same_day():
+    # B-5：同一台灣日期已由 morning 寫入過（第 1 次嘗試）→ 重試輪只掃近期
+    stored = _stored({TODAY + timedelta(days=200): 6000}, scanned=T0, far=None)
+    assert scan_end(LEG, stored, AIRPORTS, "morning", TODAY) == (NEAR, "近期")
 
 
 def test_empty_google_calendar_is_skipped_for_seven_taiwan_days_then_rescanned_for_the_whole_year():
@@ -83,8 +102,10 @@ def test_empty_google_calendar_is_skipped_for_seven_taiwan_days_then_rescanned_f
     t = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
     empty = _stored({}, scanned=t, far=t)
     for n in range(7):
-        assert scan_end(LEG, empty, AIRPORTS, "morning", TODAY + timedelta(days=n)) == (None, "跳過（無航班，2026-12-14 重試）")
-    assert scan_end(LEG, empty, AIRPORTS, "evening", TODAY + timedelta(days=7)) == (date(2027, 12, 14), "整年（無航班重試）")
+        assert scan_end(LEG, empty, AIRPORTS, "morning", TODAY + timedelta(days=n)) == (None, "跳過（無航班，2026-12-14 morning 重試）")
+    day7 = TODAY + timedelta(days=7)
+    assert scan_end(LEG, empty, AIRPORTS, "evening", day7)[0] is None  # 重試整年只在 morning
+    assert scan_end(LEG, empty, AIRPORTS, "morning", day7) == (date(2027, 12, 14), "整年（無航班重試）")
 
 
 def test_kiwi_written_empty_calendars_are_never_treated_as_no_flights():

@@ -33,7 +33,8 @@ from execution.price_check.services.digest_composer import compose_digest
 from execution.price_check.services.itinerary_composer import HORIZON_MONTHS, RoundTrip, add_months, compose_round_trips
 from execution.price_check.services.live_price_confirmer import confirm_candidates
 from execution.price_check.services.route_planner import Destination, Leg, Subscription, plan_legs
-from execution.price_check.services.scan_planner import NEAR_SCAN_MONTHS, StoredCalendar, merge_calendar, scan_end
+from execution.price_check.services.scan_planner import (NEAR_SCAN_MONTHS, StoredCalendar, far_scan_complete, merge_calendar,
+                                                         scan_end)
 from execution.price_check.services.subscription_matcher import TAIPEI, ConfirmedOffer, Notification, match_offers
 from execution.price_check.services.typical_price_calculator import typical_prices
 
@@ -185,7 +186,7 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
         f"跳過無航班 {scan_counts['legs_skipped_no_flight']} 個")
 
     def scan_all(scanner, source: str, ends: dict[Leg, date]) -> dict[Leg, tuple[dict[date, int], date, bool]]:
-        """回傳 {航段: (價格, 掃描最後一天, 是否有日期載入失敗)}。"""
+        """回傳 {航段: (價格, 掃描最後一天, 沒載入的日期數)}。"""
         results = {}
         for leg, end in ends.items():
             if source == "google":
@@ -197,7 +198,7 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
                 e.source = source  # run_event_logger.error_source 讀取
                 e.scan_stats = scan_counts  # 失敗收尾時 run_real 仍記下已發出的請求量
                 raise
-            results[leg] = (prices, end, getattr(scanner, "last_scan_failed_dates", 0) > 0)
+            results[leg] = (prices, end, getattr(scanner, "last_scan_failed_dates", 0))
         return results
 
     source = "google"
@@ -222,15 +223,15 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
             if leg not in scanned:  # 本輪跳過（無航班）
                 calendars[leg] = {d: p for d, p in old_prices.items() if d >= today}
                 continue
-            prices, end, incomplete = scanned[leg]
-            calendars[leg] = merge_calendar(old_prices, prices, end, today, incomplete)
-            if not calendars[leg] and incomplete:  # 有日期沒載入：不能寫成空表，否則會被當成無航班而跳過 7 天
-                continue
-            # 遠期基線只由 Google 完整掃完整年建立；其他情況沿用舊值（不完整→下一輪起逾期補查）
-            if source == "google" and end == full_end and not incomplete:
+            prices, end, failed = scanned[leg]
+            calendars[leg] = merge_calendar(old_prices, prices, end, today, failed > 0)
+            # 遠期基線只由 Google 大致完整掃完整年建立；其他情況沿用舊值（明顯被限流→下一個 morning 補查）
+            if source == "google" and end == full_end and far_scan_complete(failed, (end - today).days + 1):
                 far_at = _iso(now)
             else:
                 far_at = _iso(old.far_scanned_at) if old and old.far_scanned_at else None
+            if not calendars[leg] and failed:  # 有日期沒載入的空表不能當成無航班（無航班需要遠期基線）
+                far_at = None
             save_calendar(db, leg, calendars[leg], origin_ids, cities, today, _iso(now), source, airports_key(leg), far_at)
     except Exception as e:
         e.round_source = source  # 已切換來源後失敗（Kiwi 掃描或寫價格表）：runs.source 仍記實際來源；e.source 保留錯誤來源
