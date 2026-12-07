@@ -318,6 +318,14 @@ def test_runs_source_is_kiwi_when_the_kiwi_fallback_also_fails(db):
     assert [e["source"] for e in events(db) if e["event"] == "run_failed"] == ["kiwi"]
 
 
+def test_runs_source_stays_kiwi_when_saving_kiwi_calendars_fails(db):
+    # Review B-5：已改由 Kiwi 掃描、寫價格表途中 D1 失敗時，runs.source 仍記 kiwi，錯誤事件來源保留 d1
+    fault = FailOnce(db, "INSERT OR IGNORE INTO leg_calendars_daily")
+    assert real(fault, FakeSender(), client=BlockedClient({}), kiwi=KiwiScanner({})) == 1
+    assert _run_and_calendar_sources(db) == ("failed", "kiwi", {"kiwi"})
+    assert [(e["source"], e["error_code"]) for e in events(db) if e["event"] == "run_failed"] == [("d1", "D1Error")]
+
+
 THREE = {date(2027, 1, 10): Quote(7500, ("IT",), 0, "round_trip", "https://g/10"),
          date(2027, 1, 15): Quote(7600, ("IT",), 0, "round_trip", "https://g/15", self_transfer=True),  # Google 的票自行轉機
          date(2027, 1, 20): Quote(7700, ("IT",), 0, "round_trip", "https://g/20")}

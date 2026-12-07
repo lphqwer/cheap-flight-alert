@@ -168,9 +168,14 @@ def find_offers(db, client, slot: str, now: datetime, clock: Callable[[], dateti
         else:
             log(redact(message))
         source, months = "kiwi", KIWI_SCAN_MONTHS  # 一般價格與候選只落在這 3 個月內（已接受的降級）
-        calendars = scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
-    for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
-        save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
+    try:
+        if source == "kiwi":
+            calendars = scan_all(kiwi, "kiwi")  # Kiwi 也失敗時整輪失敗
+        for leg, prices in calendars.items():  # 掃描全部完成才寫入，同一輪的價格表只有一個來源
+            save_calendar(db, leg, prices, origin_ids, cities, today, _iso(now), source)
+    except Exception as e:
+        e.round_source = source  # 已切換來源後失敗（Kiwi 掃描或寫價格表）：runs.source 仍記實際來源；e.source 保留錯誤來源
+        raise
 
     # 3–5. 組合、一般價格、候選
     trips = compose_round_trips(subs, destinations, calendars, today)
@@ -330,8 +335,7 @@ def run_real(db, client, send, slot: str, now: datetime, site_base_url: str, adm
                 error = ("mail_send_failed", "gmail", f"{stats['mail_failed']} 封彙整信寄送失敗")
     except Exception as e:  # noqa: BLE001 Google 與 Kiwi 掃描都失敗、D1 失敗等整輪失敗
         error = (type(e).__name__, error_source(e), f"{type(e).__name__}: {e}")
-        if source is None and error[1] == "kiwi":  # 已改由 Kiwi 掃描但 Kiwi 也失敗
-            source = "kiwi"
+        source = source or getattr(e, "round_source", None)  # find_offers 切換來源後才失敗時標在例外上
     stats["duration_s"] = round(monotonic() - started, 1)
     run_records.finish_run(db, run_id, "failed" if error else "success", stats, _iso(clock()), source)
 
