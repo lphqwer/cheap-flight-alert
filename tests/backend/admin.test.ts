@@ -79,6 +79,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM subscribers"),
     env.DB.prepare("DELETE FROM destinations WHERE id > 47"),
     env.DB.prepare("UPDATE destinations SET enabled = 1"),
+    env.DB.prepare("UPDATE destinations SET country_name_zh = '日本' WHERE country_code = 'JP'"),
     env.DB.prepare(
       "UPDATE settings SET invite_code_hash = ?, invite_code = 'test-invite', subscriber_limit = 50, default_threshold_pct = 20, threshold_min_pct = 10, threshold_max_pct = 60",
     ).bind(INVITE_HASH),
@@ -344,6 +345,14 @@ describe("目的地", () => {
     expect(names.indexOf("仙台")).toBe(names.indexOf("沖繩") + 1);
     const row = await env.DB.prepare("SELECT enabled, airport_codes FROM destinations WHERE city_code = 'SDJ'").first();
     expect(row).toEqual({ enabled: 1, airport_codes: "SDJ" });
+  });
+
+  it("修改既有國家名稱（後台同步改該國每一列）後儲存成功（Review A-1）", async () => {
+    const cookie = await login();
+    const list = (await getList(cookie)).map((d: any) => (d.countryCode === "JP" ? { ...d, countryName: "日本國" } : d));
+    expect((await call("PUT", "/api/admin/destinations", { destinations: list }, cookie)).status).toBe(200);
+    const names = await env.DB.prepare("SELECT DISTINCT country_name_zh AS n FROM destinations WHERE country_code = 'JP'").all();
+    expect(names.results).toEqual([{ n: "日本國" }]);
   });
 
   it.each([

@@ -1,4 +1,5 @@
 // 後台：登入（email 登入連結 → 7 天 session）與管理設定的驗證
+import { destinationError } from "../../../shared/destination_validation";
 import type { MailSender } from "../integrations/gmail_smtp_sender";
 import {
   isValidAdminSession,
@@ -96,19 +97,6 @@ export async function changeInviteCode(db: D1Database, pepper: string | undefine
   if (!code || code.length > 100) return { ok: false, message: "邀請碼需為 1–100 個字元" };
   await updateInviteCode(db, code, await inviteCodeHash(pepper, code), utcIso(now));
   return { ok: true, value: code };
-}
-
-const text = (v: unknown) => typeof v === "string" && v.trim() !== "" && v.length <= 50;
-
-function destinationError(d: Record<string, unknown>): string | null {
-  if (d.id !== undefined && !isInt(d.id)) return "id 格式錯誤";
-  if (typeof d.countryCode !== "string" || !/^[A-Z]{2}$/.test(d.countryCode)) return "國家代碼需為 2 個大寫英文字母";
-  if (typeof d.cityCode !== "string" || !/^[A-Z]{3}$/.test(d.cityCode)) return "城市代碼需為 3 個大寫英文字母";
-  if (!text(d.countryName) || !text(d.cityName)) return `${d.cityCode}：國家與城市名稱不可空白`;
-  if (typeof d.airportCodes !== "string" || !/^[A-Z]{3}(,[A-Z]{3})*$/.test(d.airportCodes))
-    return `${d.cityCode}：機場代碼需為 3 個大寫英文字母，多個以逗號分隔`;
-  if (typeof d.enabled !== "boolean" || !isInt(d.countrySort) || !isInt(d.sortOrder)) return `${d.cityCode}：啟用或排序格式錯誤`;
-  return null;
 }
 
 /** 以整份清單取代：須包含所有既有城市（只能停用、不能刪除），沒有 id 的為新增 */

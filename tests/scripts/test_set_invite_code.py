@@ -1,7 +1,8 @@
 import os
-import stat
+import re
 import subprocess
 import sys
+import tempfile
 
 from scripts import set_invite_code
 from scripts.set_invite_code import invite_code_hash, update_sql
@@ -24,23 +25,27 @@ def test_update_sql_writes_trimmed_plaintext_and_hash_and_escapes_quotes():
         "it's-x", invite_code_hash("it's-x", "test-pepper"))
 
 
-def test_main_keeps_plaintext_out_of_process_args_and_removes_sql_file(monkeypatch, tmp_path):
-    # Review B-1：程序參數（/proc/<pid>/cmdline）其他本機帳號可讀，明文只能經權限 0600 的暫存檔交給 Wrangler
+def test_main_keeps_plaintext_out_of_process_args_and_named_files(monkeypatch, tmp_path):
+    # Review B-1／A-2：程序參數（/proc/<pid>/cmdline）其他本機帳號可讀；明文也不得落成具名檔（AGENTS.md）
     code = "secret-invite-XYZ"
     monkeypatch.setattr(sys, "argv", ["set_invite_code.py", "--local"])
     monkeypatch.setenv("TOKEN_PEPPER", "test-pepper")
     monkeypatch.setenv("PROJECT_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(set_invite_code.getpass, "getpass", lambda _prompt: code)
+    tmp_before = set(os.listdir(tempfile.gettempdir()))
     seen = {}
 
     def fake_run(cmd, cwd):
-        sql_file = cmd[cmd.index("--file") + 1]
-        seen.update(cmd=cmd, file=sql_file, mode=stat.S_IMODE(os.stat(sql_file).st_mode), sql=open(sql_file).read())
+        sql_path = cmd[cmd.index("--file") + 1]
+        # Wrangler 會多次開啟這個路徑（先讀 15 bytes 檢查，再整份讀取）；兩次都要讀到完整 SQL
+        seen.update(cmd=cmd, path=sql_path, target=os.readlink(sql_path), sql=[open(sql_path).read() for _ in range(2)])
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(set_invite_code.subprocess, "run", fake_run)
     assert set_invite_code.main() == 0
     assert not any(code in arg for arg in seen["cmd"])
-    assert seen["sql"] == update_sql(code, "test-pepper")
-    assert seen["mode"] == 0o600
-    assert not os.path.exists(seen["file"])
+    assert re.fullmatch(rf"/proc/{os.getpid()}/fd/\d+", seen["path"])
+    assert seen["target"].startswith("/memfd:")  # 匿名記憶體檔：檔案系統中沒有路徑，程序結束即由核心回收
+    assert seen["sql"] == [update_sql(code, "test-pepper")] * 2
+    assert set(os.listdir(tempfile.gettempdir())) == tmp_before
+    assert not os.path.exists(seen["path"])  # 執行後已關閉

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import "../styles/admin.css";
+import { newDestinationError } from "../../../shared/destination_validation";
 import { adminCall, type AdminDestination, type AdminResult, type AdminSettings, type AdminSubscriber } from "../api/admin_api";
 
 type Api = <T = object>(method: string, path: string, body?: unknown) => Promise<AdminResult<T>>;
@@ -300,19 +301,19 @@ function DestinationsSection({ api }: SectionProps) {
     const code = add.countryCode.trim().toUpperCase();
     const sameCountry = list!.filter((d) => d.countryCode === code);
     const country = sameCountry[0];
-    setList([
-      ...list!,
-      {
-        countryCode: code,
-        countryName: country?.countryName ?? add.countryName.trim(),
-        countrySort: country?.countrySort ?? Math.max(0, ...list!.map((d) => d.countrySort)) + 1,
-        cityCode: add.cityCode.trim().toUpperCase(),
-        cityName: add.cityName.trim(),
-        airportCodes: add.airportCodes.replace(/\s/g, "").toUpperCase(),
-        enabled: true,
-        sortOrder: Math.max(0, ...sameCountry.map((d) => d.sortOrder)) + 1,
-      },
-    ]);
+    const row = {
+      countryCode: code,
+      countryName: country?.countryName ?? add.countryName.trim(),
+      countrySort: country?.countrySort ?? Math.max(0, ...list!.map((d) => d.countrySort)) + 1,
+      cityCode: add.cityCode.trim().toUpperCase(),
+      cityName: add.cityName.trim(),
+      airportCodes: add.airportCodes.replace(/\s/g, "").toUpperCase(),
+      enabled: true,
+      sortOrder: Math.max(0, ...sameCountry.map((d) => d.sortOrder)) + 1,
+    };
+    const invalid = newDestinationError(list!, row);
+    if (invalid) return setMsg({ ok: false, text: invalid }); // 保留表單內容讓管理者修正
+    setList([...list!, row]);
     setAdd(EMPTY_CITY);
     setMsg({ ok: true, text: "已加入清單，按「儲存目的地」後生效。" });
   }
@@ -332,6 +333,13 @@ function DestinationsSection({ api }: SectionProps) {
           <legend>
             {c.countryName}（{c.countryCode}）
           </legend>
+          <label className="field">
+            國家名稱
+            <input
+              value={c.countryName}
+              onChange={(e) => setList(list.map((d) => (d.countryCode === c.countryCode ? { ...d, countryName: e.target.value } : d)))}
+            />
+          </label>
           {list.map((d, i) =>
             d.countryCode !== c.countryCode ? null : (
               <div key={d.id ?? `new-${d.cityCode}`} className="range">
@@ -341,6 +349,11 @@ function DestinationsSection({ api }: SectionProps) {
                 </label>
                 <input aria-label={`${d.cityCode} 城市名稱`} value={d.cityName} onChange={(e) => update(i, { cityName: e.target.value })} />
                 <input aria-label={`${d.cityCode} 機場代碼`} value={d.airportCodes} onChange={(e) => update(i, { airportCodes: e.target.value.toUpperCase() })} />
+                {d.id === undefined && (
+                  <button type="button" className="link" onClick={() => setList(list.filter((_, j) => j !== i))}>
+                    移除（未儲存）
+                  </button>
+                )}
               </div>
             ),
           )}

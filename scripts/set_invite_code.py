@@ -1,5 +1,6 @@
 """管理者設定邀請碼：D1 settings 同時寫入雜湊（訂閱驗證用）與明文（只供登入後的後台顯示與複製）。
-與後台「更換邀請碼」寫入相同的兩個欄位；明文不寫進 Log 與程序參數，只經執行期間的 0600 暫存 SQL 檔交給 Wrangler，結束即刪除。
+與後台「更換邀請碼」寫入相同的兩個欄位；明文不寫進 Log、程序參數或具名檔，只經匿名記憶體檔（Linux memfd）交給 Wrangler。
+需在 Linux（含 WSL）執行。
 
 雜湊（Worker 驗證時必須相同，見 AGENTS.md「邀請碼雜湊」）：
   hex( HMAC-SHA256( key = TOKEN_PEPPER 的 UTF-8, message = 去除前後空白後的邀請碼 UTF-8 ) )，小寫 64 字元
@@ -17,7 +18,6 @@ import hmac
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 DB_NAME = "cheap-flight-alert"
@@ -61,14 +61,16 @@ def main() -> int:
         cmd += ["--local", "--persist-to", str(Path(data_root) / "databases")]
     else:
         cmd += ["--remote"]
-    # 明文不放進程序參數（其他本機帳號可讀）；改用只有本人可讀（0600）的暫存檔，執行完即刪除
-    fd, sql_file = tempfile.mkstemp(suffix=".sql")
+    # 明文不放進程序參數（其他本機帳號可讀），也不落成具名檔：寫進匿名記憶體檔（memfd），程序結束（含被強制終止）即由核心回收。
+    # Wrangler 會多次開啟 --file（先讀 15 bytes 檢查、再整份讀；--remote 另算 md5 再上傳），管線不可行；
+    # 經 npx 啟動的 node 不繼承額外 fd，故給 /proc/<本程序>/fd/N（只有同一使用者能開啟）。
+    fd = os.memfd_create("invite_code_sql")
     try:
-        with os.fdopen(fd, "w") as f:
+        with open(fd, "w", closefd=False) as f:
             f.write(update_sql(code, pepper))
-        result = subprocess.run(cmd + ["--file", sql_file], cwd=BACKEND_DIR)
+        result = subprocess.run(cmd + ["--file", f"/proc/{os.getpid()}/fd/{fd}"], cwd=BACKEND_DIR)
     finally:
-        os.unlink(sql_file)
+        os.close(fd)
     if result.returncode == 0:
         print("邀請碼已寫入 settings（invite_code、invite_code_hash）")
     return result.returncode
