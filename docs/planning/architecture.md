@@ -108,7 +108,7 @@ cheap-flight-alert_code/
 ### 每輪查價（台灣時間 9:17、19:17；UTC 01:17、11:17）
 
 1. **整理航段**：讀 active 訂閱 → 展開為需要的單程航段（去程：出發機場群→城市；回程：城市→出發機場群），依轉機類別（直飛／最多 1 次轉機）分開。沒人需要的不查。
-2. **掃描**：Google Flights（fli `search_dates`，單程）取得未來 12 個月每日最低價 → 寫入 `leg_calendars_latest`，當天第一輪另存 `leg_calendars_daily`。查詢之間間隔數秒。
+2. **掃描**：Google Flights（fli `search_dates`，單程）取得每日最低價 → 合併進 `leg_calendars_latest`，當天第一輪另存 `leg_calendars_daily`（合併後的整張表）。查詢之間間隔數秒。Ticket 10（2026-12-07 核准）起：近期 3 個月每輪掃、遠期（3–12 個月）每航段每週只在 morning 掃一次、無航班航段 7 天內不掃、新航段掃整年（`services/scan_planner.py`；見「對 Google 的請求量估算」）。
 3. **組合**：同航段群的去程＋回程，依訂閱者需要的天數組成來回行程（含「A 出 B 回」）。
 4. **一般價格**：同一行程類型（出發地、目的地、回程地、轉機類別、天數）、同一出發月份的組合價格取中位數；少於 7 個日期不判斷。
 5. **候選**：便宜 % ≥ 關注此行程的訂閱者中最低的門檻 → 依便宜程度排序，每輪最多 15 個、同一目的地城市最多 5 個（2026-12-07 核准，原為 100 個）。
@@ -252,7 +252,33 @@ cheap-flight-alert_code/
 | Gmail 小號可產生應用程式密碼 | 退回架構階段重新決定寄信方式 | **成立**。管理者在手機開啟兩步驟驗證後成功產生，已設為 GitHub Secret 與 Worker Secret。Python smtplib 在 GitHub Actions（run 47729495923、47730384289）成功寄出，ADMIN_EMAIL 2026-12-07 09:31 收到「冒煙測試（Python smtplib）」。 |
 | GitHub Actions 能透過 D1 HTTP API 讀寫 D1 | 未預先核准備援；不成立時回報 Coordinator | **成立**。run 47730384289 寫入後讀出一致，並刪除了測試資料。 |
 
-## 每月 GitHub Actions 用量估算（Ticket 06）
+## 對 Google 的請求量估算（Ticket 10，2026-12-07）
+
+**儲存庫已改為公開，GitHub Actions 分鐘數不再是限制**（公開儲存庫的標準 runner 不計分鐘）；現在的限制是 Google 的限流。注意：公開儲存庫連續 60 天沒有任何更動時，GitHub 會自動停用排程 workflow，需要到 Actions 頁面手動重新啟用。下方「每月 GitHub Actions 用量估算」保留作歷史紀錄。
+
+fli 0.11.1 的 `search_dates` 沒有日曆 API，**每個日期各抓一次搜尋頁＝1 個 Google 請求**（失敗時 fli 內部最多重試到 9 次，不計入下式）。設 `L`＝航段數、`Z`＝其中無航班的航段數、`N = L − Z`；近期 3 個月約 91 個日期、整年約 366 個、遠期約 275 個：
+
+```
+修改前（每天）＝ morning L × 366 ＋ evening L × 91
+修改後（每天平均）＝ 2 × N × 91（近期，morning＋evening）＋ N × 275 / 7（遠期，每航段每週一次）＋ Z × 366 / 7（無航班航段每 7 天重掃整年）
+```
+
+| 58 個航段 | 修改前 | 修改後 | 減少 |
+|---|---|---|---|
+| 全部有航班（Z = 0） | 58×366 ＋ 58×91 ＝ 26,506 | 2×58×91 ＋ 58×275/7 ≈ 10,556 ＋ 2,279 ＝ 12,835 | 約 52% |
+| 12 個無航班（Z = 12，例如 6 個城市沒有直飛，去回各 1） | 26,506 | 2×46×91 ＋ 46×275/7 ＋ 12×366/7 ≈ 8,372 ＋ 1,807 ＋ 627 ＝ 10,806 | 約 59% |
+
+另加即時確認：每輪最多 15 個候選 × 約 3–5 次 `search_flights`（不變）。實際每天的分布：morning 約 `N × 91 ＋ (當天輪到遠期的航段數) × 275`，evening 約 `N × 91`；新航段第一次（整年 366）與無航班航段的重試日會高一些。本機以 58 個航段（12 個無航班）模擬 21 天：morning 5,286–7,118（重試日 9,403–9,860）、evening 4,186。
+
+**核對**：`runs.stats_json` 的 `google_scan_dates`（本輪向 Google 要求的日期數≈請求數，不含 fli 內部重試）、`google_scan_calls`（`scan` 呼叫次數）、`legs_near`（掃近期的航段數）、`legs_far`（同時掃遠期、即整年的航段數）、`legs_skipped_no_flight`（跳過的無航班航段數）：
+
+```sql
+SELECT slot_date, slot, json_extract(stats_json, '$.google_scan_dates') AS dates,
+       json_extract(stats_json, '$.legs_far') AS far, json_extract(stats_json, '$.legs_skipped_no_flight') AS skipped
+FROM runs WHERE status != 'skipped' ORDER BY id DESC LIMIT 14;
+```
+
+## 每月 GitHub Actions 用量估算（Ticket 06，歷史紀錄；儲存庫公開後不再是限制）
 
 依 Ticket 05 實測（1 個航段對＝去回 2 個航段，一輪約 160–170 秒，含每次 fli 呼叫間隔 3 秒）拆解：
 
@@ -277,7 +303,7 @@ cheap-flight-alert_code/
 | 50、15 | 3,424 | 2,339 | 2,632 |
 | 40、100（舊上限，對照） | 4,084 | 3,247 | 3,754 |
 
-**決定：套用已核准備援「evening 只掃未來 3 個月」，固定生效**（`run_price_check.EVENING_SCAN_MONTHS = 3`，試跑也一樣）。依據：Ticket 01 量測每輪 40 航段時全年掃描約 2,698 分鐘／月，已不成立；上表約 20 航段、50 候選的規模，全年掃描就超過 2,000 分鐘，套用後約 1,700 分鐘。evening 的組合、一般價格與候選只用這 3 個月的價格；`leg_calendars_latest` 在 evening 會被 3 個月的價格覆蓋，走勢圖用的 `leg_calendars_daily` 仍是當天第一輪（通常是 morning）的資料。
+**決定：套用已核准備援「evening 只掃未來 3 個月」，固定生效**（試跑也一樣；Ticket 10 起常數為 `scan_planner.NEAR_SCAN_MONTHS = 3`，evening 只掃近期，但從未掃過的航段第一次也掃整年；價格表改為合併，evening 不再以 3 個月覆蓋整張表）。依據：Ticket 01 量測每輪 40 航段時全年掃描約 2,698 分鐘／月，已不成立；上表約 20 航段、50 候選的規模，全年掃描就超過 2,000 分鐘，套用後約 1,700 分鐘。evening 的組合、一般價格與候選只用這 3 個月的價格；`leg_calendars_latest` 在 evening 會被 3 個月的價格覆蓋，走勢圖用的 `leg_calendars_daily` 仍是當天第一輪（通常是 morning）的資料。
 
 **候選上限（2026-12-07 管理者核准）**：即時確認是最大成本，每輪候選上限由 100 降為 15，且同一目的地城市最多 5 個（`candidate_selector.MAX_CANDIDATES`、`MAX_PER_CITY`）。100 個候選光確認就約 23 分鐘（300 次 Google 查詢）；15 個約 3.5 分鐘（45 次）。套用後 40 個航段（evening 只掃 3 個月）每月約 1,960 分鐘；超過約 40 個航段仍會超額。
 

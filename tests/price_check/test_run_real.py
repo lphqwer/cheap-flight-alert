@@ -94,6 +94,26 @@ def test_sends_one_digest_with_working_manage_links_and_records_everything(db):
     assert "fr***@example.com" in text and "friend@" not in text and token not in text
 
 
+def test_stats_count_scanned_and_skipped_legs_and_google_requests(db):
+    # Ticket 10：看得出節省效果的計數
+    def stats():
+        return json.loads(db.query("SELECT stats_json FROM runs ORDER BY id DESC LIMIT 1")[0]["stats_json"])
+
+    keys = ("legs_near", "legs_far", "legs_skipped_no_flight", "google_scan_calls", "google_scan_dates")
+    assert real(db, FakeSender()) == 0  # 新航段：整年
+    assert [stats()[k] for k in keys] == [2, 2, 0, 2, 2 * 366]
+
+    class NoOutbound(FakeClient):
+        def scan(self, departure, arrival, stops, start, end):
+            return {} if departure == "TPE,TSA" else super().scan(departure, arrival, stops, start, end)
+
+    assert real(db, FakeSender(), "evening", NOW + timedelta(hours=10), NoOutbound(QUOTES)) == 0
+    assert [stats()[k] for k in keys] == [2, 0, 0, 2, 2 * 91]  # 近期 12-07~03-07；去程遠期仍有價，不算無航班
+    db.query("UPDATE leg_calendars_latest SET prices_json = '{}' WHERE direction = 'outbound'")  # 模擬整張表都沒有航班
+    assert real(db, FakeSender(), "evening", NOW + timedelta(days=1, hours=10)) == 0
+    assert [stats()[k] for k in keys] == [1, 0, 1, 1, 91]
+
+
 def test_retry_after_success_ends_immediately(db):
     send = FakeSender()
     real(db, send)

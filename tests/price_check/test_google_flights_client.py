@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 from fli.models import FlightResult
 from fli.search import SearchDates, SearchFlights
-from fli.search.dates import DatePrice
+from fli.search.dates import DatePrice, _DateOutcome
+from fli.search.exceptions import SearchClientError
 
-from execution.price_check.integrations.google_flights_client import GoogleFlightsClient, Quote
+from execution.price_check.integrations.google_flights_client import CountingSearchDates, GoogleFlightsClient, Quote
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -73,6 +74,39 @@ def test_scan_one_stop_uses_one_stop_or_fewer():
     client, _, _ = make([None])
     assert client.scan("KHH", "PUS", "one_stop", date(2027, 1, 1), date(2027, 1, 31)) == {}
     assert client._dates.calls[0][2] == "ONE_STOP_OR_FEWER"
+
+
+class PageOutcomes(CountingSearchDates):
+    """跑 fli 真正的 ``search``／``_collect``，只把每個日期的頁面請求換成注入的結果（不連網路）。
+
+    "price"＝有價、"empty"＝頁面正常但沒有航班、"fail"＝頁面沒載入（被擋、逾時）。
+    """
+
+    def __init__(self, outcomes):
+        super().__init__()
+        self.outcomes = outcomes
+
+    def _price_one_date(self, filters, day, **_):
+        kind = self.outcomes[(day.date() - date(2027, 1, 1)).days]
+        if kind == "price":
+            return _DateOutcome(price=DatePrice(date=(day,), price=5000.0), rows_before_filters=1)
+        return _DateOutcome(rows_before_filters=0) if kind == "empty" else _DateOutcome(failure="ConnectionError: 429")
+
+
+def _scan_days(outcomes):
+    client = GoogleFlightsClient(dates=PageOutcomes(outcomes), sleep=lambda _: None, log=lambda _: None)
+    prices = client.scan("TPE,TSA", "NRT,HND", "nonstop", date(2027, 1, 1), date(2027, 1, len(outcomes)))
+    return len(prices), client.last_scan_failed_dates
+
+
+def test_fli_empty_answer_vs_blocked_pages():
+    # fli 0.11.1 實際行為（Ticket 10 無航班判斷的依據）
+    assert _scan_days(["empty"] * 10) == (0, 0)  # 全部正常、沒有航班：回空、不拋錯 → 可判定無航班
+    assert _scan_days(["empty"] * 7 + ["fail"] * 3) == (0, 3)  # 少數沒載入：同樣回空、不拋錯 → 只能靠失敗日期數區分
+    assert _scan_days(["price"] * 2 + ["fail"] * 8) == (2, 8)  # 部分日期有價：回傳部分結果
+    for blocked in (["fail"] * 10, ["empty"] * 5 + ["fail"] * 5):  # 全部失敗，或 0 天有價且失敗 ≥ 載入：拋錯
+        with pytest.raises(SearchClientError):
+            _scan_days(blocked)
 
 
 def test_quote_round_trip_cheaper_than_two_one_ways():

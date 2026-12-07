@@ -1,7 +1,9 @@
 """Google Flights（fli ``flights==0.11.1``）介接；fli 的型別與欄位只出現在這一層。
 
 - ``scan``：單程每日最低價（fli ``search_dates``），回傳 ``{date: 新台幣 int}``；沒有航班的日期不在結果中。
-  fli 單次最多 93 個日期，整年拆成多段查詢。
+  fli 單次最多 93 個日期，整年拆成多段查詢。fli 每個日期各抓一次頁面：全部失敗、斷路器跳閘且 0 天有價、
+  或 0 天有價且失敗日期 ≥ 載入日期時拋例外；少數日期失敗時照樣回傳（可能是空的）並只記 warning。
+  ``last_scan_failed_dates``＝最近一次 ``scan`` 載入失敗的日期數，供呼叫端區分「正常但沒有航班」與「部分被擋」。
 - ``quote``：確切日期的即時確認（fli ``search_flights``，依價格排序）：來回票（去回機場群相同時）與兩張單程，取最低者。
   來回票只展開最便宜的 ``ROUND_TRIP_TOP_N`` 個去程（fli 每展開一個多一次查詢），更便宜的組合若藏在後面的去程會漏掉。
   兩張單程只取時間可銜接的組合（回程起飛晚於去程抵達）。查不到可用組合時回傳 ``None``。
@@ -47,15 +49,28 @@ def _airlines(results: tuple[FlightResult, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(leg.airline.name.lstrip("_") for r in results for leg in r.legs))
 
 
+class CountingSearchDates(SearchDates):
+    """記下最近一次 ``search`` 載入失敗的日期數（fli 0.11.1 只記 warning，回傳值看不出來）。
+
+    覆寫私有的 ``_collect``（fli 以 ``self._collect`` 呼叫）；``flights`` 版本固定，升級時需重新確認。
+    """
+    failed_dates = 0
+
+    def _collect(self, outcomes, total, *, skipped=0):
+        self.failed_dates = sum(1 for o in outcomes if o.attempted and o.failure)
+        return SearchDates._collect(outcomes, total, skipped=skipped)
+
+
 class GoogleFlightsClient:
     def __init__(self, dates: SearchDates | None = None, flights: SearchFlights | None = None,
                  sleep: Callable[[float], None] = time.sleep, pause_s: float = 3.0,
                  log: Callable[[str], None] = print) -> None:
-        self._dates = dates or SearchDates()
+        self._dates = dates or CountingSearchDates()
         self._flights = flights or SearchFlights()
         self._sleep, self._pause_s, self._log = sleep, pause_s, log
         self._called = False
         self.queries: list[str] = []
+        self.last_scan_failed_dates = 0
 
     def _call(self, describe: str, fn: Callable[[], list | None], summary: Callable[[list], str]):
         if self._called:
@@ -70,6 +85,7 @@ class GoogleFlightsClient:
 
     def scan(self, departure: str, arrival: str, stops: str, start: date, end: date) -> dict[date, int]:
         prices: dict[date, int] = {}
+        self.last_scan_failed_dates = 0
         chunk_start = start
         while chunk_start <= end:
             chunk_end = min(chunk_start + timedelta(days=MAX_DATES_PER_SEARCH - 1), end)
@@ -78,6 +94,7 @@ class GoogleFlightsClient:
                                         stops=MAX_STOPS[stops], from_date=chunk_start.isoformat(), to_date=chunk_end.isoformat())
             found = self._call(f"search_dates {departure}→{arrival} {stops} {chunk_start}~{chunk_end}",
                                lambda: self._dates.search(filters, currency=CURRENCY), lambda r: f"{len(r)} 天有價格")
+            self.last_scan_failed_dates += getattr(self._dates, "failed_dates", 0)
             prices.update({d.date[0].date(): round(d.price) for d in found})
             chunk_start = chunk_end + timedelta(days=1)
         return prices
