@@ -154,6 +154,16 @@ describe("PUT /api/manage", () => {
     expect((await manage("PUT", token, { ...conditions, thresholdPct: 30 })).status).toBe(200);
   });
 
+  it("已存的目的地被下架：GET 仍回傳原 ID；原樣送回被拒，移除該 ID 後可儲存（Review B-2，前端載入時移除）", async () => {
+    const token = await activeSubscriberToken();
+    await env.DB.prepare("UPDATE destinations SET enabled = 0 WHERE id = 7").run();
+    const stored = (await (await manage("GET", token)).json<any>()).conditions;
+    expect(stored.cityIds).toEqual([7]);
+    expect((await manage("PUT", token, stored)).status).toBe(400);
+    expect((await manage("PUT", token, { ...stored, cityIds: [], thresholdPct: 30 })).status).toBe(200);
+    expect((await (await manage("GET", token)).json<any>()).conditions).toMatchObject({ countries: ["JP"], cityIds: [], thresholdPct: 30 });
+  });
+
   it("不是 active（被停用或已取消）時不能修改：409，資料不變", async () => {
     const token = await activeSubscriberToken();
     await env.DB.prepare("UPDATE subscribers SET status = 'disabled'").run();
@@ -191,6 +201,25 @@ describe("DELETE /api/manage（取消訂閱）", () => {
     await call("POST", "/api/subscriptions", { ...conditions, inviteCode: "test-invite", email: EMAIL });
     expect((await call("GET", `/api/subscriptions/confirm?token=${linkIn(sent.at(-1)!, "/confirm")}`)).status).toBe(200);
     expect(await (await manage("GET", token)).json()).toMatchObject({ status: "active" });
+  });
+
+  it("取消 pending 訂閱後，之前寄出的確認連結失效；之後重新申請的新連結仍可確認（Review B-1）", async () => {
+    const token = await activeSubscriberToken();
+    await manage("DELETE", token);
+    now = new Date(now.getTime() + 5 * 60_000);
+    await call("POST", "/api/subscriptions", { ...conditions, inviteCode: "test-invite", email: EMAIL });
+    const oldConfirm = linkIn(sent.at(-1)!, "/confirm");
+    expect(await subscriber(EMAIL)).toMatchObject({ status: "pending" });
+
+    expect((await manage("DELETE", token)).status).toBe(200); // 以舊管理連結取消 pending
+    now = new Date(now.getTime() + 5 * 60_000);
+    await call("POST", "/api/subscriptions", { ...conditions, thresholdPct: 40, inviteCode: "test-invite", email: EMAIL });
+    const newConfirm = linkIn(sent.at(-1)!, "/confirm");
+
+    expect((await call("GET", `/api/subscriptions/confirm?token=${oldConfirm}`)).status).not.toBe(200);
+    expect(await subscriber(EMAIL)).toMatchObject({ status: "pending" });
+    expect((await call("GET", `/api/subscriptions/confirm?token=${newConfirm}`)).status).toBe(200);
+    expect(await subscriber(EMAIL)).toMatchObject({ status: "active", threshold_pct: 40 });
   });
 
   it("被管理者停用的訂閱不能用取消改變狀態（避免繞過停用重新訂閱）", async () => {

@@ -1,6 +1,6 @@
 // 前端提示與 Worker 判定共用的訂閱條件驗證（shared/subscription_validation.ts）
 import { describe, expect, it } from "vitest";
-import { taiwanDate, validateSubscription, type ValidationContext } from "../../shared/subscription_validation";
+import { taiwanDate, validateSubscription, withoutUnavailableDestinations, type ValidationContext } from "../../shared/subscription_validation";
 
 const ctx: ValidationContext = {
   today: "2026-12-04",
@@ -91,6 +91,16 @@ describe("validateSubscription", () => {
     const r = validateSubscription({}, ctx);
     expect(r.ok).toBe(false);
     if (!r.ok) for (const e of r.errors) expect(e.message).toMatch(/[一-鿿]/);
+  });
+});
+
+describe("withoutUnavailableDestinations（管理頁載入已存條件，Review B-2）", () => {
+  it("已下架的城市與已無啟用城市的國家被移除，回傳移除數；移除後驗證可通過", () => {
+    const stored = { ...valid, countries: ["JP", "TH"], cityIds: [7, 99] }; // TH、99 已下架
+    expect(fieldsOf(stored)).toEqual(["destinations"]);
+    const r = withoutUnavailableDestinations(stored, ctx.destinations);
+    expect(r).toEqual({ countries: ["JP"], cityIds: [7], removed: 2 });
+    expect(fieldsOf({ ...stored, countries: r.countries, cityIds: r.cityIds })).toEqual([]);
   });
 });
 

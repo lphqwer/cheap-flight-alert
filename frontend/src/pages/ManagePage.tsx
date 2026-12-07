@@ -1,6 +1,6 @@
 // 管理訂閱：/manage?token=<token>；加 &action=unsubscribe 時先顯示取消訂閱確認
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { taiwanDate, validateConditions, type FieldError, type SubscriptionConditions } from "../../../shared/subscription_validation";
+import { taiwanDate, validateConditions, withoutUnavailableDestinations, type FieldError, type SubscriptionConditions } from "../../../shared/subscription_validation";
 import { call, getOptions, type PublicOptions } from "../api/public_api";
 import ConditionsFields, { conditionsInput, formFromConditions, validationContext, type ConditionsForm } from "../components/ConditionsFields";
 
@@ -39,7 +39,9 @@ export default function ManagePage() {
         setOptions(o);
         setClockOffset(Date.parse(o.now) - Date.now());
         setManaged(m);
-        setForm(formFromConditions(m.conditions));
+        const { removed, ...available } = withoutUnavailableDestinations(m.conditions, o.destinations);
+        setForm(formFromConditions({ ...m.conditions, ...available }));
+        if (removed) setMessage({ ok: true, text: `有 ${removed} 個目的地已停止提供，已從表單移除；按「儲存」後生效。` });
       })
       .catch((e: Error) => setLoadError(e.message));
     const timer = setInterval(() => setMinuteTick((n) => n + 1), 60_000);

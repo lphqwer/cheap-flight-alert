@@ -131,8 +131,16 @@ export async function updateActiveConditions(db: D1Database, id: number, c: Subs
   return results.at(-1)!.meta.changes > 0;
 }
 
-/** 取消訂閱：active／pending → unsubscribed（pending 的確認連結因此失效）；回傳之後的狀態 */
+/** 取消訂閱：active／pending → unsubscribed，同一交易讓未用的確認連結失效（否則重新申請後舊連結又能用）；回傳之後的狀態 */
 export async function unsubscribe(db: D1Database, id: number, nowIso: string): Promise<SubscriberStatus | null> {
-  await db.prepare("UPDATE subscribers SET status = 'unsubscribed', updated_at = ? WHERE id = ? AND status IN ('active', 'pending')").bind(nowIso, id).run();
+  await db.batch([
+    db.prepare("UPDATE subscribers SET status = 'unsubscribed', updated_at = ?1 WHERE id = ?2 AND status IN ('active', 'pending')").bind(nowIso, id),
+    db
+      .prepare(
+        `UPDATE one_time_tokens SET used_at = ?1 WHERE subscriber_id = ?2 AND purpose = 'confirm_subscription' AND used_at IS NULL
+         AND EXISTS (SELECT 1 FROM subscribers WHERE id = ?2 AND status = 'unsubscribed')`,
+      )
+      .bind(nowIso, id),
+  ]);
   return (await findSubscriberById(db, id))?.status ?? null;
 }
